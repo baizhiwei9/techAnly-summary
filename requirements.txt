@@ -9,3 +9,8 @@ akshare>=1.18
 tushare>=1.4.6
 Pillow>=9.0
 vmdpy>=0.2
+
+# trend_panel / 技术分析出图（原清单漏了这三项；缺 hmmlearn 时 HMM 状态条带会降级）
+scipy>=1.9
+statsmodels>=0.14
+hmmlearn>=0.3

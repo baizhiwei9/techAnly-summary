@@ -50,11 +50,13 @@ _LAZY = {
     "draw_terrain": ("terrain", "build"),
     # compare（笔/中枢引擎差异对比）
     "draw_engine_compare": ("compare", "main"),
+    # trend_panel（五大宽基趋势面板）
+    "build_trend_panel": ("trend_panel", "build"),
 }
 
 __all__ = list(_LAZY.keys()) + [
     "chan_fractal", "chan_vwap", "chan_ma", "buypoint",
-    "topology", "terrain", "compare", "common",
+    "topology", "terrain", "compare", "common", "trend_panel",
 ]
 
 
