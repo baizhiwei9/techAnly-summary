@@ -11,6 +11,13 @@ requires-python = ">=3.10"
 [project.urls]
 "AnchorStructor" = "https://github.com/baizhiwei9/AnchorStructor"
 
+# 两个入口、两套默认（不给同一个命令做两种默认，调用方写死更可靠）：
+#   techanly-report  人用：出图，转发 misc/charts/run.py，产物落 reports/charts/
+#   techanly-probe   AI 用：不出图（不 import matplotlib），stdout 只一行 JSON（≤1180 字符）
+[project.scripts]
+techanly-probe = "misc.engine.tech_probe:main"
+techanly-report = "misc.charts.run:main"
+
 # chanlun/ 顶层没有 __init__.py，属于隐式命名空间，必须 namespaces = true，
 # 否则 chanlun.multiscale.chanlun_backtest 打不进包里。
 [tool.setuptools.packages.find]

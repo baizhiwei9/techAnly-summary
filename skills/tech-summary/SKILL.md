@@ -781,6 +781,38 @@ python3 misc/tools/publish_techanly.py --msg "feat: xxx" \
 
 ---
 
+## 八·B、AI 调用契约（Worker / multi-agent 用这一节，人别照这节用）
+
+给 AI 用跟给人用是**两个默认**，别混：人跑出图入口，AI 跑探针入口。探针不 import
+matplotlib、不生成任何 PNG，stdout 只一行 JSON —— multi-agent 的 `skill_exec` 按
+stdout 能否 `json.loads` 判成功，且超过 `max_output_chars`（默认 1200）会直接截断。
+
+```bash
+# AI / Worker（默认不出图）
+python3 misc/engine/tech_probe.py --code 000300.SH --json
+# 装好后等价于
+techanly-probe --code 科创50
+
+# 人（出图，行为不变）
+python3 misc/charts/run.py chan-ma --target 沪深300 --level day
+# 或 techanly-report chan-ma --target 沪深300
+```
+
+参数：`--code`（`000300.SH` / `科创50` / `510300` / `600519`）、`--days`（默认 700）、
+`--only ma|chan|smc|macd`（只回一层，省字段）、`--text`（人肉三行）、`--csv`（离线注入）、
+`--max-chars`（默认 1180，别调大）。
+
+stdout 字段（示例）：`{ok, asof, code, name, close, pct20, ma{align,bars,cross,age,mode,big,beichi},
+chan{zpos,zs,buys,sells}, smc{state,text}, macd{dif,dea,hist,cross,bars,zero,hist_trend,div},
+view, score, risk[], action, why[]}`
+
+- 取不到数只回 `{"ok":false,"reason":"..."}` 并 **exit 0**，不抛异常（否则整段变成
+  traceback，调用方拿不到原因）；
+- `action` 是风控口径四档：`清仓 / 减仓 / 持有 / 观察`；`risk` 最多 4 条短标签；
+- 字段总量控制在 1200 字符内，别往里加长文案 —— 要长解释让模型自己写。
+
+---
+
 ## 九、已知限制
 
 - 单标的跑（`--target` 一次一个）
