@@ -196,6 +196,20 @@ CHARTS = [
         kind="script",
         entry=None,
     ),
+    dict(
+        name="trend-panel",
+        keywords=["趋势面板", "趋势分析", "五大宽基趋势", "趋势状态", "趋势体检",
+                  "ER20", "效率系数", "Kalman趋势", "HMM状态", "趋势图"],
+        desc="五大宽基趋势面板：①归一化走势（5 色）②ER20 效率系数（门槛 0.30）"
+             "③Kalman 局部线性趋势 P(μ>0)（0.65/0.50/0.35）④3 状态高斯 HMM 条带，"
+             "末尾给机会分排序。`--preset index|etf` 选标的池，`--data-dir/--pattern` 指定数据，"
+             "`--json` 可另落状态 JSON（供趋势切换预警复用）",
+        module="charts/trend_panel.py",
+        default_out="reports/charts/trend_panel",
+        out_kind="file",
+        kind="script",
+        entry=None,
+    ),
 ]
 
 
