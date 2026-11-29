@@ -27,8 +27,6 @@ from datetime import datetime
 _HERE = os.path.dirname(os.path.abspath(__file__))          # …/misc/charts
 _REPO = os.path.dirname(os.path.dirname(_HERE))             # …/（仓库根）
 
-import misc.charts.registry as registry
-
 
 def _bootstrap_path():
     """把仓库内各代码目录按优先级塞进 sys.path（仓库根最高，保证 import 命中真实模块）。"""
@@ -41,6 +39,14 @@ def _bootstrap_path():
     ]
     add = [d for d in dirs if os.path.isdir(d) and d not in sys.path]
     sys.path[0:0] = add              # 保持上面列出的先后顺序
+
+
+# 先修 sys.path 再 import 登记表：直接跑 `python misc/charts/run.py` 时 sys.path[0]
+# 是 misc/charts（不是仓库根），此时 import misc.charts.registry 会走机器上已安装/
+# editable 安装的那份 misc —— 读到旧登记表，新加的图在 --list 里凭空消失。
+_bootstrap_path()
+
+import misc.charts.registry as registry  # noqa: E402  必须在 _bootstrap_path() 之后
 
 
 def _print_list():
