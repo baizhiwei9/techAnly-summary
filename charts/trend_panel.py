@@ -57,34 +57,56 @@ PRESETS = {
 
 
 # ---------------- 字体 ----------------
+#: 系统字体文件：与 charts/common.py 同一份清单（那张表是本仓库唯一口径，别在这里另写一套）
+_FONT_FILES = [
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc",
+    "/System/Library/Fonts/PingFang.ttc",              # macOS
+    "C:/Windows/Fonts/msyh.ttc",                       # Windows
+]
+#: 按 family 名兜底（字体已被 fontconfig 收录、但没走 addfont 时用）
+_FONT_FAMILIES = ["WenQuanYi Micro Hei", "WenQuanYi Zen Hei", "Noto Sans CJK SC",
+                  "Source Han Sans SC", "PingFang SC", "Microsoft YaHei",
+                  "SimHei", "Droid Sans Fallback", "DejaVu Sans"]
+
+
 def setup_font():
+    """中文字体：先按文件显式注册，再按 family 名兜底。
+
+    2026-11-29 修：原来只认 ``charts/../fonts/SimHei.ttf`` 和一个开发机绝对路径，
+    并且把 fontManager 里的 NotoSansCJK 全部滤掉——**机器上装了 Noto/文泉驿也会渲成方块**。
+    现在与 charts/common.py 用同一份系统字体清单，且不再裁剪 fontManager。
+    """
     cands = [os.environ.get("TREND_PANEL_FONT", ""),
-             os.path.join(HERE, "..", "fonts", "SimHei.ttf"),
-             "/home/work/dumate/5eaa88f7d2d5403f9ae855f5fcfd7f34/workspace/fonts/NotoSansSC-Regular.ttf",
-             "/home/work/dumate/5eaa88f7d2d5403f9ae855f5fcfd7f34/workspace/.fonts/NotoSansSC-Regular.ttf"]
-    fam = None
+             os.path.join(HERE, "..", "fonts", "SimHei.ttf")] + _FONT_FILES
+    fams = []
     for fp in cands:
-        if os.path.exists(fp):
-            try:
-                fm.fontManager.addfont(fp)
-                fam = fm.FontProperties(fname=fp).get_name()
-                break
-            except Exception:
-                continue
-    fm.fontManager.ttflist = [f for f in fm.fontManager.ttflist
-                              if ("NotoSansSC-VF" not in f.fname) and ("NotoSansCJK" not in f.fname)]
-    if fam:
-        plt.rcParams["font.family"] = fam
-    plt.rcParams["font.sans-serif"] = [fam or "SimHei", "Droid Sans Fallback", "DejaVu Sans"]
+        if not fp or not os.path.exists(fp):
+            continue
+        try:
+            fm.fontManager.addfont(fp)
+            name = fm.FontProperties(fname=fp).get_name()
+            if name not in fams:
+                fams.append(name)
+        except Exception:
+            continue
+    plt.rcParams["font.family"] = "sans-serif"
+    plt.rcParams["font.sans-serif"] = fams + [f for f in _FONT_FAMILIES if f not in fams]
     plt.rcParams["axes.unicode_minus"] = False
     plt.rcParams["figure.facecolor"] = "white"
+    if not fams and not any(getattr(f, "name", "") in _FONT_FAMILIES for f in fm.fontManager.ttflist):
+        print("[trend-panel] 没找到中文字体，图里的中文会渲成方块："
+              "设 TREND_PANEL_FONT=<某个 .ttf/.ttc>，或装 fonts-wqy-microhei / Noto Sans CJK",
+              file=sys.stderr)
 
 
 # ---------------- 指标 ----------------
 def efficiency_ratio(p, n):
     num = np.abs(p - p.shift(n))
     den = p.diff().abs().rolling(n).sum()
-    return num / den
+    return num / den.replace(0, np.nan)      # 价格完全不动的窗口给 NaN，别给 inf
 
 
 def kalman_pup(r, R):
@@ -168,11 +190,24 @@ def hmm_states(r):
 
 
 def state_of(p_up, er20):
-    if p_up > 0.65 and er20 > 0.30:
+    if p_up > P_HI and er20 > ER_TH:
         return "趋势+"
-    if (1 - p_up) > 0.65 and er20 > 0.30:
+    if (1 - p_up) > P_HI and er20 > ER_TH:
         return "趋势-"
     return "震荡"
+
+
+_HMM_WARNED = False
+
+
+def _warn_hmm_missing():
+    """缺 hmmlearn 只喊一次：静默降级会让人以为「现在就是震荡」，还悄悄少算 20% 权重。"""
+    global _HMM_WARNED
+    if _HMM_WARNED:
+        return
+    _HMM_WARNED = True
+    print("[trend-panel] 缺 hmmlearn（pip install hmmlearn）：HMM 条带降级为全『震荡』，"
+          "机会分只按 ER20 + P(μ>0) 两项计（上限 0.80）；已装则忽略此行", file=sys.stderr)
 
 
 def compute_one(df):
@@ -189,12 +224,11 @@ def compute_one(df):
         st, p_up_h, p_dn_h, mu_ann, vol_ann = hmm_states(win.values)
         hmm_state, hmm_err = st[-1], None
         hmm_p_up, hmm_p_down = float(p_up_h[-1]), float(p_dn_h[-1])
-        hmm_para = {"上行": {"mean": round(float(mu_ann[np.argmax(mu_ann)]), 4),
-                             "vol": round(float(vol_ann[np.argmax(mu_ann)]), 4)}}
     except Exception as e:  # noqa: BLE001
         st, hmm_state, hmm_err = None, "拟合失败", repr(e)[:120]
         hmm_p_up = hmm_p_down = None
-        hmm_para = None
+        if isinstance(e, ImportError):
+            _warn_hmm_missing()
     ma120 = c.rolling(120).mean()
     ma_now, ma_lag = float(ma120.iloc[-1]), float(ma120.iloc[-1 - 20])
     out = {
@@ -254,16 +288,20 @@ def build(data, out_png=None, as_of=None, dpi=200, figsize=(20, 22), title_note=
     x = np.arange(len(dates))
 
     def score(m):
-        s = min(m["er20"] / ER_TH, 1.0) * 0.45
+        er = float(m["er20"]) if np.isfinite(m["er20"]) else 0.0
+        s = min(er / ER_TH, 1.0) * 0.45
         s += max(0.0, min((m["p_up"] - P_LO) / (P_HI - P_LO), 1.0)) * 0.35
         if m["hmm_p_up"] is not None:
             s += 0.20 * float(np.clip(m["hmm_p_up"] - m["hmm_p_down"], 0.0, 1.0))
+        # HMM 缺失时不给剩下两项偷偷放大（会改分数的历史可比性与 0.55/0.35 两个阈值），
+        # 只在图下方补一行「上限 0.80」的说明。
         return round(s, 3)
 
     for code, *_ in items:
         met[code]["score"] = score(met[code])
-    ranked = sorted([(met[c]["score"], met[c]["code"] if "code" in met[c] else n, c, met[c])
-                     for c, n, _ in items], reverse=True)
+    # 排序键写死：分数降序、同分按名字；别把 dict 放进可比较位置（同分同名的极端情况会 TypeError）
+    ranked = sorted([(met[c]["score"], n, c, met[c]) for c, n, _ in items],
+                    key=lambda t: (-t[0], t[1]))
 
     # ---------- 绘图 ----------
     fig = plt.figure(figsize=figsize)
@@ -323,9 +361,14 @@ def build(data, out_png=None, as_of=None, dpi=200, figsize=(20, 22), title_note=
         st = st[-len(x):] if st else ["震荡"] * len(x)
         mat[i, :] = [code_val.get(s, 1) for s in st]
         m = met[code]
-        p_cur = m["hmm_p_up"] if m["hmm_state"] == "上行" else (m["hmm_p_down"] if m["hmm_state"] == "下行" else
-                                                                (1 - (m["hmm_p_up"] or 0) - (m["hmm_p_down"] or 0)))
-        rows.append("%s　%s %.2f" % (name, m["hmm_state"], max(0.0, p_cur)))
+        if m["hmm_p_up"] is None:
+            p_txt = "-"
+        else:
+            p_cur = (m["hmm_p_up"] if m["hmm_state"] == "上行" else
+                     m["hmm_p_down"] if m["hmm_state"] == "下行" else
+                     1 - m["hmm_p_up"] - m["hmm_p_down"])
+            p_txt = "%.2f" % max(0.0, p_cur)
+        rows.append("%s　%s %s" % (name, m["hmm_state"], p_txt))
     ax4.imshow(mat, aspect="auto", cmap=ListedColormap(["#1e8449", "#ced4da", "#c0392b"]), vmin=0, vmax=2,
                interpolation="nearest", extent=[-0.5, len(x) - 0.5, len(items) - 0.5, -0.5])
     ax4.set_yticks(range(len(items)))
@@ -350,12 +393,15 @@ def build(data, out_png=None, as_of=None, dpi=200, figsize=(20, 22), title_note=
         ax.tick_params(axis="y", labelsize=FS - 6)
 
     top = ranked[0]
-    headline = ("结论：%d 个指数中 %d 个处于趋势状态；最接近门槛的是 %s（ER20 %.3f / 门槛 0.30，P(μ>0) %.2f，HMM %s）。"
+    headline = ("结论：%d 个指数中 %d 个处于趋势状态；机会分最高的是 %s（ER20 %.3f / 门槛 0.30，P(μ>0) %.2f，HMM %s）。"
                 % (len(items), sum(1 for c, *_ in items if met[c]["state"] != "震荡"), top[1], top[3]["er20"],
                    top[3]["p_up"], top[3]["hmm_state"]))
     fig.text(0.075, 0.196, headline, fontsize=FS - 2, color="#c0392b")
-    fig.text(0.075, 0.182, "机会优先级（机会分 = ER20 完成度 45% + P(μ>0) 站位 35% + HMM 上行−下行概率差 20%）",
-             fontsize=FS - 4, color=SUB)
+    hmm_missing = any(met[c]["hmm_p_up"] is None for c, *_ in items)
+    fig.text(0.075, 0.182,
+             "机会优先级（机会分 = ER20 完成度 45% + P(μ>0) 站位 35% + HMM 上行−下行概率差 20%）"
+             + ("　⚠ 本次 HMM 缺失，机会分按前两项计，上限 0.80" if hmm_missing else ""),
+             fontsize=FS - 4, color="#c0392b" if hmm_missing else SUB)
     lines = []
     for sc, nm, c, m in ranked:
         flag = "有机会（趋势雏形）" if sc >= 0.55 else ("观察（接近门槛）" if sc >= 0.35 else "无趋势机会")
