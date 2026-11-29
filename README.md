@@ -18,6 +18,17 @@
 | `misc/engine/tech_intraday_buypoint.py` | **盘中行业买点 Top10 + 个股下钻**（东财实时板块，个股须站在 VWAP −1σ 以上） |
 | `chanlun/ma/chan_ma_chart.py` | **缠论·均线版单标的出图**（只画均线版一层，图大结构清楚） |
 
+两个命令行入口，**两套默认**（装好后 `pip install -e .` 即生效）：
+
+| 命令 | 给谁 | 默认行为 |
+|---|---|---|
+| `techanly-report <图名>` | 人 | 出图（转发 `misc/charts/run.py`，产物落 `reports/charts/`） |
+| `techanly-probe --code 000300.SH` | AI / Worker | **不出图**（不 import matplotlib），stdout 只一行 JSON（≤1180 字符） |
+
+`tech_probe.py` 是四层口径的探针版：缠论分型版 + 缠论均线版 + SMC + **MACD 简化层**（12/26/9），
+输出 `ma/chan/smc/macd + view + score + risk + action`，专给 multi-agent 的角色当事实源。
+契约见 `skills/tech-summary/SKILL.md` 的「八·B、AI 调用契约」。
+
 > **画图统一入口（2026-11-14）**：上面这些图（含 topology 三张）现在都从 `misc/charts/run.py` 走，
 > 不用再记各脚本路径：
 > ```bash
