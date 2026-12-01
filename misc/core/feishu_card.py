@@ -45,7 +45,26 @@ for _sd in ("bin", "", "misc/core", "chanlun/fractal", "chanlun/ma", "chanlun/mu
             "chanlun/multiscale/vendor", "misc/engine", "misc", "wavelet", "smc",
             "misc/strategies", "misc/tools"):
     _p = os.path.join(WS, _sd)
-DEFAULT_CHAT = os.environ.get("TECH_FEISHU_CHAT") or os.environ.get("CHAN_FEISHU_CHAT") or ""
+def _default_chat() -> str:
+    """默认发送目标：环境变量 → 统一配置 notify.json（不硬编码 chat_id，仓库要公开）。
+
+    notify.json 里 feishu.default_chat = 私聊（历史默认），feishu.chat_id = 群。
+    """
+    v = os.environ.get("TECH_FEISHU_CHAT") or os.environ.get("CHAN_FEISHU_CHAT")
+    if v:
+        return v
+    try:
+        import json as _json
+        p = os.path.expanduser("~/.config/dumate/notify.json")
+        if os.path.exists(p):
+            f = (_json.load(open(p, encoding="utf-8")).get("feishu") or {})
+            return f.get("default_chat") or f.get("chat_id") or ""
+    except Exception:
+        pass
+    return ""
+
+
+DEFAULT_CHAT = _default_chat()
 
 
 def _cfg():

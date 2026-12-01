@@ -104,7 +104,10 @@ def module():
             # data_hub 导入时会把 getaddrinfo 改成「一刀切 IPv4」，
             # 技术库有 IPv6 白名单出口（东财行情族）→ 再幂等装一次 net_guard
             try:
-                from misc.core.net_guard import install as _ni
+                try:
+                    from misc.core.net_guard import install as _ni
+                except ImportError:  # 平铺布局（workspace/misc/core 在 sys.path 上）
+                    from net_guard import install as _ni
                 _ni()
             except Exception:
                 pass
