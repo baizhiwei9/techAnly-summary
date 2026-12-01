@@ -12,6 +12,11 @@ cd "${OPENCLAW_WORKSPACE:-$HOME/.openclaw/workspace}" || exit 1
 LOG=.cache/longxia_cron.log
 mkdir -p .cache
 TODAY=$(date +%Y%m%d)
+# fetch_chips.py 是 DataHub/optstack 的共享脚本（不在本仓库），从 workspace 定位引用。
+#   （2026-12-01 修复：脚本迁入 techAnly-summary 时此文件未随迁，导致 ${SELF_DIR} 路径断、[chips] rc=2，
+#     股东户数否决名单一直没生成。真实位置：optstack/jobs/fetch_chips.py。）
+WS_ROOT="${OPENCLAW_WORKSPACE:-$HOME/.openclaw/workspace}"
+CHIPS_SCRIPT="$WS_ROOT/optstack/jobs/fetch_chips.py"
 
 # 0) 防重：进程锁防并发；「该交易日已发送」的判断在 longxia_pick.py 内部（按交易日记账）
 exec 9>.cache/longxia_run.lock
@@ -48,7 +53,7 @@ echo "[panel] rc=$?" >> "$LOG"
 # 2.5) 股东户数否决名单（大佬 2026-11-04：没披露的直接不选）
 #      产出 contracts/筹码.json + contracts/户数否决名单.json
 #      失败不阻塞选股（脚本内部有开关 LX_CHIPS_VETO=1，读不到名单就跳过）
-timeout 600 python3 "$SELF_DIR"/fetch_chips.py --ttl 24 >> "$LOG" 2>&1
+timeout 600 python3 "$CHIPS_SCRIPT" --ttl 24 >> "$LOG" 2>&1
 echo "[chips] rc=$?" >> "$LOG"
 
 # 3) 选股 + 推送（脚本内部还有一层 sent 去重）

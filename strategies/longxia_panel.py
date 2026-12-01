@@ -42,7 +42,20 @@ def log(*a):
     print(*a, flush=True)
 
 
+# 「接口无权限/已下线」类报错 → 重试也白搭（再试还是同样的业务拒绝），立即放弃该来源，不再重试、不再退避等待。
+# 实测 tushare 无权限文案："抱歉，您没有接口(sw_daily)访问权限，…"
+#  → 命中「没有接口」或「访问权限」即判定为硬拒绝；别依赖括号紧邻（否则匹配不上，又回到空转）。
+_STRICT_STOP = ('没有接口', '访问权限', '没有权限', '权限不足', '不在权限', '无权限',
+                '接口不存在', '接口已下线', '不存在该接口', '无该接口')
+
+
 def call(fn, retries=3, **kw):
+    """带重试的接口调用。
+
+    - 命中 ``_STRICT_STOP``（无接口/无权限等业务硬拒绝）：立即返回 None，不重试、不睡觉
+      —— 这是修 2026-12-01 sw_daily 空转 1 小时+ 的关键：无权限重试 4 遍×退避纯属白等。
+    - 其它异常（限流/网络）：按梯度重试 + 退避。
+    """
     last = None
     for i in range(retries + 1):
         try:
@@ -50,6 +63,9 @@ def call(fn, retries=3, **kw):
         except Exception as e:
             last = e
             msg = str(e)
+            if any(k in msg for k in _STRICT_STOP):
+                log('[STOP] %s: %s' % (kw, str(e)[:120]))
+                return None
             if '每分钟' in msg or 'ip' in msg.lower() or 'limit' in msg.lower():
                 time.sleep(20 + 10 * i)
             else:
