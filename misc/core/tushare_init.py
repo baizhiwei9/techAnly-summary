@@ -1,206 +1,162 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Tushare 统一初始化（代理模式）
-股债利差项目使用：ttx.dailyfetch.top 代理网关
+"""Tushare 统一初始化（**DataHub 适配层**）
+==========================================
+⚠️ 2026-11-17 改造：本文件从「自己管 token / 自己建连接」改为
+**只做转发**，真实实现全部在 data_hub：
 
-token 取值优先级（避免把密钥写死在仓库里）：
-  1. 环境变量 TUSHARE_PROXY_TOKEN
-  2. 环境变量 TUSHARE_TOKEN
-  3. 本地文件 ~/.config/tushare/proxy_token（单行）
-  4. 内置默认值（向后兼容，便于首次部署）
+    真实实现 → optstack/data_hub/core/tushare_dual.py  （双 token：代理优先 → 直连兜底）
+              optstack/data_hub/core/tushare_config.py （探活单例 + 代理/官方自动降级）
+    仓库     → github.com/baizhiwei9/datahub-multi-tier
 
-兼容层（2026-10-19 补回，供 market_fetch / build_momentum / tda_60* 等复用）：
-  TOKEN / DIRECT_TOKEN / USE_DIRECT_FALLBACK / get_bar() / ts_call()
-  get_pro(token=..., http_url=...) 显式参数仍可用。
+为什么这样改
+------------
+大佬 2026-11-17 定：「所有的数据一定要依赖于 DataHub……你所有的本地数据获取数据，
+你都要给我移到那，一定要用 DataHub 来取。另外你的接口要适配它」
+
+原来 workspace 里有**两套互不相干的 Tushare 初始化**：
+  - ``misc/core/tushare_init.py``（85 个业务脚本在用）
+  - ``optstack/data_hub/core/tushare_config.py``（数据层在用）
+两边各管各的 token、各自的连接、各自的限流 → 同一进程可能出现两个出口 IP，
+直接触发 Tushare「IP 数量超限」。现在统一为 data_hub 一份实现，本文件只剩转发。
+
+兼容性
+------
+**所有旧 API 完全保留**，85 个存量脚本一行都不用改：
+
+    from tushare_init import get_pro                 # ✅ 照旧
+    from tushare_init import ts_call                 # ✅ 照旧
+    from tushare_init import get_bar, TOKEN, DIRECT_TOKEN, USE_DIRECT_FALLBACK  # ✅ 照旧
+    import tushare_init as ti; ti._pro_api('direct')  # ✅ 照旧（私有接口也保留）
+
+唯一变化：底层连接、限流、超时、双 token 策略现在由 DataHub 统一管。
 """
+from __future__ import annotations
+
 import os
 import sys
-import datetime
-import tushare as ts
 
-# 网络出口策略：默认 IPv4；东财行情族走 IPv6（2026-11-12 东财 K 线仅 IPv6 可达）
-# net_guard 在 misc/core/（与本文件同目录），import 前先补 sys.path
-import socket as _socket
+# ---------------------------------------------------------------- 定位 data_hub
+# 本文件在 <ws>/misc/core/，data_hub 在 <ws>/optstack/data_hub
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_WS = os.path.dirname(os.path.dirname(_HERE))
+_OPTSTACK = os.path.join(_WS, "optstack")
+
+
+def _bootstrap() -> None:
+    """把 optstack 加入 sys.path（幂等），供 `import data_hub` 解析。"""
+    if _OPTSTACK not in sys.path:
+        sys.path.insert(0, _OPTSTACK)
+
+
+_bootstrap()
+
+# 网络出口策略：net_guard 负责「强制 IPv4 + 东财开关（TECH_ALLOW_EM）」
+# 注意：data_hub 自身也强制 IPv4，但**没有** TECH_ALLOW_EM 这个屏蔽开关；
+# 存量脚本靠它排查东财限流，所以这里必须保留 net_guard 安装（幂等）。
 try:
-    from misc.core.net_guard import install as _net_install
+    if _HERE not in sys.path:
+        sys.path.insert(0, _HERE)
+    from net_guard import install as _net_install
+
     _net_install()
-except Exception:
-    # 极端情况找不到 net_guard：退回一刀切禁 IPv6（老行为）
+except Exception:                                          # noqa: BLE001
+    # 极端情况找不到 net_guard：退回一刀切禁 IPv6
+    import socket as _socket
+
     _orig_gai = _socket.getaddrinfo
-    _socket.getaddrinfo = lambda *a, **k: [r for r in _orig_gai(*a, **k) if r[0] == _socket.AF_INET]
+    _socket.getaddrinfo = lambda *a, **k: [
+        r for r in _orig_gai(*a, **k) if r[0] == _socket.AF_INET]
 
-PROXY_URL = os.environ.get('TUSHARE_PROXY_URL', 'https://ttx.dailyfetch.top/')
-
-_DEFAULT_PROXY_TOKEN = ''   # 公开版不内置密钥，请用环境变量或 ~/.config/tushare/proxy_token
-
-# 旧直连 token（走 TuShare 官网，无代理）
-DIRECT_TOKEN = os.environ.get('TUSHARE_DIRECT_TOKEN', '')
-
-# 直连兜底开关（默认关闭：只用代理 token）
-USE_DIRECT_FALLBACK = os.environ.get('TUSHARE_USE_DIRECT', '0').strip() in ('1', 'true', 'True')
-
-_pro = None
-
-
-def _load_token():
-    """按优先级读取代理 token。"""
-    for k in ('TUSHARE_PROXY_TOKEN', 'TUSHARE_TOKEN'):
-        v = os.environ.get(k)
-        if v and v.strip():
-            return v.strip()
-    fp = os.path.expanduser('~/.config/tushare/proxy_token')
-    try:
-        with open(fp, encoding='utf-8') as f:
-            v = f.read().strip()
-        if v:
-            return v
-    except Exception:
-        pass
-    if not _DEFAULT_PROXY_TOKEN:
-        print('[tushare_init] 未配置 token：请设 TUSHARE_PROXY_TOKEN '
-              '或写 ~/.config/tushare/proxy_token', file=sys.stderr)
-    return _DEFAULT_PROXY_TOKEN
+try:
+    from data_hub.core import tushare_dual as _dual
+    from data_hub.core.tushare_config import (
+        TUSHARE_OFFICIAL_TOKEN as _OFFICIAL_TOKEN,
+        TUSHARE_PROXY_TOKEN as _PROXY_TOKEN,
+        TUSHARE_PROXY_URL as PROXY_URL,
+    )
+    _DATAHUB_OK = True
+except Exception as _e:                                     # noqa: BLE001
+    _dual = None
+    _OFFICIAL_TOKEN = ""
+    _PROXY_TOKEN = ""
+    PROXY_URL = os.environ.get("TUSHARE_PROXY_URL", "https://ttx.dailyfetch.top/")
+    _DATAHUB_OK = False
+    print(f"[tushare_init] ⚠️ data_hub 不可用，Tushare 通道禁用：{_e}",
+          file=sys.stderr, flush=True)
 
 
-TOKEN = _load_token()
+# ---------------------------------------------------------------- 兼容常量
+# 直连 token（走 TuShare 官网，无代理）。两个 token 各有独家接口，缺一不可。
+# 2026-12-01：**不再内置 token 字面量**（本文件要进 GitHub，public 仓库不能带密钥）
+# 取值顺序：环境变量 → data_hub 统一配置（tushare_config）
+DIRECT_TOKEN = os.environ.get("TUSHARE_DIRECT_TOKEN", "") or _OFFICIAL_TOKEN
+
+# 代理 token
+TOKEN = os.environ.get("TUSHARE_PROXY_TOKEN", "") or _PROXY_TOKEN
+
+# 直连兜底开关：仅影响旧代码里显式调用 `_pro_api('direct')` 的场景；
+# ts_call 内部始终代理优先 → 直连兜底（不受此开关约束，2026-11-17 修）。
+USE_DIRECT_FALLBACK = os.environ.get("TUSHARE_USE_DIRECT", "0").strip() in (
+    "1", "true", "True")
+
+# 单层超时（秒），与 data_hub 保持一致
+TS_TIMEOUT = getattr(_dual, "TS_TIMEOUT", 50.0) if _dual else 50.0
 
 
+# ---------------------------------------------------------------- 转发实现
 def get_pro(token=None, http_url=None):
-    """返回 tushare pro 接口。
+    """返回 Tushare pro 实例（**自带并发闸门，同进程最多 5 路**）。
 
-    - 不传参数（默认）：代理 token + 代理端点，单例缓存；
-    - 显式传参：按参数构造新实例（不污染单例），供直连兜底使用。
+    - 无参数 → data_hub 探活单例（代理可用走代理，否则自动降级官方）；
+    - 显式 token → 按参数新建（不污染单例），供直连兜底使用。
     """
-    global _pro
-    if token is None and http_url is None:
-        if callable(_pro) or _pro is None:
-            pass  # 见下方：单例变量只放 pro 实例
-        if _pro is not None and not callable(_pro):
-            return _pro
-        pro = ts.pro_api(TOKEN)
-        pro._DataApi__http_url = PROXY_URL
-        _pro = pro
-        return pro
-    tok = token or TOKEN
-    url = PROXY_URL if http_url is None else http_url
-    pro = ts.pro_api(tok)
-    if url:
-        pro._DataApi__http_url = url
-    return pro
+    if not _DATAHUB_OK:
+        raise RuntimeError("data_hub 不可用，Tushare 通道已禁用")
+    return _dual.get_pro(token=token, http_url=http_url)
 
 
-def get_bar(pro, **kwargs):
-    """包装 ts.pro_bar，自动带上 api=pro"""
-    return ts.pro_bar(api=pro, **kwargs)
-
-
-# ------------------------------------------------- 双 token（代理优先 → 直连兜底）
-_PRO_CACHE = {}
-
-
-def _pro_api(kind='proxy'):
-    """返回 pro 实例（缓存）：'proxy' = 代理 token，'direct' = 旧直连 token。
-
-    直连受 USE_DIRECT_FALLBACK 开关控制；关闭时返回 None（调用方跳过）。
-    """
-    if kind == 'direct' and not USE_DIRECT_FALLBACK:
-        return None
-    if kind not in _PRO_CACHE:
-        _PRO_CACHE[kind] = (get_pro() if kind == 'proxy'
-                            else get_pro(token=DIRECT_TOKEN, http_url=''))
-    return _PRO_CACHE[kind]
-
-
-def _age(df, asof):
-    """数据日期距 asof 相差天数；无 trade_date 列则 0（不判定）"""
-    if df is None or 'trade_date' not in df.columns or not asof:
-        return 0
-    try:
-        mx = str(df['trade_date'].astype(str).max())
-        a = datetime.datetime.strptime(str(asof), '%Y%m%d')
-        m = datetime.datetime.strptime(mx, '%Y%m%d')
-        return (a - m).days
-    except Exception:
-        return 0
-
-
-# ⚠️ 2026-11-07 大佬：「这个接口获取失败，你走下一个接口啊。你不能一直等着他」
-#   原来 ts_call 里 `getattr(pro, api)(**kw)` **没有超时**：
-#   网络卡住就无限阻塞（代理 + 直连各卡一次 = 两个都等死），上层只能干等。
-#   → 每个调用包一层线程 + join(timeout)，超时立刻放弃，交给上层降级到下一层 API。
-# ⚠️ 2026-11-13 大佬定：8s → 50s（方案 A）
-#   实测代理端全市场 trade_date 接口要 11~60s（daily 11~19s / daily_basic 8~61s /
-#   moneyflow 11~29s），8s 会把它们全部掐死 → 返回 None → build_momentum 22天全空，
-#   TDA 日报静默用旧动量面板。token 没过期、代理没挂，纯粹是超时太短。
-TS_TIMEOUT = float(os.environ.get("TS_TIMEOUT", "50"))
-
-
-def _call_with_timeout(fn, kw, timeout):
-    """在独立线程里跑 fn(**kw)，超时立即返回 (None, 'timeout')
-
-    ⚠️ 线程无法强杀 → 用 daemon 线程，超时就丢弃（不会阻塞进程退出）
-    """
-    import threading
-    box = {}
-
-    def _run():
-        try:
-            box["df"] = fn(**kw)
-        except Exception as e:
-            box["err"] = e
-
-    th = threading.Thread(target=_run, daemon=True)
-    th.start()
-    th.join(timeout)
-    if th.is_alive():
-        return None, "timeout"
-    if "err" in box:
-        return None, box["err"]
-    return box.get("df"), None
+def get_bar(pro=None, **kwargs):
+    """包装 ``ts.pro_bar``，自动带上 api=pro（缺省用统一单例）。"""
+    if not _DATAHUB_OK:
+        raise RuntimeError("data_hub 不可用，Tushare 通道已禁用")
+    return _dual.get_bar(pro=pro, **kwargs)
 
 
 def ts_call(api, **kw):
-    """tushare 调用：**代理 token 优先 → 直连 token 兜底**，每层带硬超时。
+    """代理 token 优先 → 直连 token 兜底，每层带硬超时。
 
-    - 每层最多等 TS_TIMEOUT 秒（默认 50s），超时立刻切下一层
     - 轮 1：优先返回「数据日期够新」的结果（代理 → 直连）；
-    - 轮 2：两级都只能拿到旧数据（如代理当日滞后）→ 回退用旧数据；
-    - 两级都空/都超时 → 返回 None（上层立即可降级到 akshare / 网页）
+    - 轮 2：两级都只有旧数据（如代理当日滞后）→ 回退用旧数据；
+    - 两级都空 / 都超时 → 返回 None（上层可降级到 akshare / 网页）。
 
-    用法： df = ts_call('moneyflow', trade_date='20260923')
+    用法： df = ts_call('moneyflow', trade_date='20261117')
     """
-    want = str(kw.get('trade_date') or kw.get('end_date') or '')
-    stale = None
-    for kind in ('proxy', 'direct'):
-        try:
-            pro = _pro_api(kind)
-        except Exception:
-            continue
-        if pro is None:
-            continue
-        fn = getattr(pro, api, None)
-        if fn is None:
-            continue
-        df, err = _call_with_timeout(fn, kw, TS_TIMEOUT)
-        if err == "timeout":
-            try:
-                print("[tushare] %s(%s) 超时 %.0fs → 切下一层" % (api, kind, TS_TIMEOUT),
-                      file=sys.stderr, flush=True)
-            except Exception:
-                pass
-            continue
-        if df is None or len(df) == 0:
-            continue
-        if want.isdigit() and _age(df, want) > 0:
-            if stale is None:
-                stale = df
-            continue
-        return df
-    return stale
+    if not _DATAHUB_OK:
+        return None
+    return _dual.ts_call(api, **kw)
 
 
-if __name__ == '__main__':
+# ---------------------------------------------------------------- 私有接口兼容
+# 存量脚本里有直接摸 `_pro_api('proxy'/'direct')` 的（build_momentum 等），保留。
+def _pro_api(kind="proxy"):
+    """返回 pro 实例：``proxy`` = 代理 token，``direct`` = 直连 token。
+
+    直连受 ``USE_DIRECT_FALLBACK`` 开关约束；关闭时返回 None（调用方跳过）。
+    """
+    if not _DATAHUB_OK:
+        return None
+    if kind == "direct" and not USE_DIRECT_FALLBACK:
+        return None
+    return _dual._make_pro(kind)
+
+
+def _throttle(pro, kind="default"):
+    """保留旧签名；实际限流由 data_hub 统一负责，这里直接返回原对象。"""
+    return pro
+
+
+if __name__ == "__main__":
     pro = get_pro()
-    df = pro.trade_cal(exchange='SSE', start_date='20261015', end_date='20261019')
+    df = pro.trade_cal(exchange="SSE", start_date="20261101", end_date="20261117")
     print(df)

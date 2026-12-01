@@ -25,7 +25,10 @@ for _guess in (
 ):
     _g = _os.path.normpath(_guess)
 try:
-    from misc.core.net_guard import install as _net_install
+    try:
+        from misc.core.net_guard import install as _net_install
+    except ImportError:  # 平铺布局（workspace/misc/core 在 sys.path 上）
+        from net_guard import install as _net_install
     _net_install()
 except Exception:
     _orig_gai = socket.getaddrinfo

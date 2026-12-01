@@ -1,13 +1,20 @@
 # -*- coding: utf-8 -*-
-"""全局网络出口规则（2026-11-12 大佬定：东财可以用 IPv6）
+"""全局网络出口规则（2026-11-17 大佬定：东财可以用，但走 IPv4）
 
 由 net_guard_hook.pth 在**每个 python3 解释器启动时自动 import**，
 所有脚本（含 cron / 手工跑 / 子进程）自动生效，不需要每个脚本自己写。
 
 规则：
   · 默认强制 IPv4          —— 历史坑：容器 IPv6 曾不通，域名解析出 v6 会静默卡死到超时
-  · 东财族默认**直接拦截**   —— 2026-11-14 大佬定：东财一直限流，默认一个请求都不发
-                              （TECH_ALLOW_EM=1 才恢复 IPv6 优先的老行为）
+  · 东财族**默认放行**，但同样强制 IPv4
+  · ⭐ 2026-11-17 大佬：「东方财富能用最好能用啊，你可以把它使用 IPv4 啊」
+       实测（2026-11-17 17:2x）：东财 IPv4 全线健康 ——
+         push2.eastmoney.com  200 / 0.16s
+         push2delay          200 / 0.22s
+         push2his            200 / 0.19s
+         涨停池 getTopicZTPool 37 行（与 tushare 自算 37 行完全一致）
+       而 IPv6 已废（8s 超时）。故：**放开东财 + 强制 IPv4**，
+       原「东财走 IPv6 白名单」逻辑整体下线（白名单清空即自动落入 IPv4 分支）。
   · 白名单域名 v6 解析失败 → 自动退回 v4，不会比原来更差
   · 纯 v6 域名（一个 v4 都没有）→ 原样返回，避免人为连不通
 
@@ -27,15 +34,15 @@
 
 环境变量：
   NET_GUARD=0              完全关掉（退回脚本自己的行为）
-  TECH_ALLOW_EM=1          放开东财（默认 0 = 东财域名直接拦截）
+  TECH_ALLOW_EM=0          重新关闭东财（默认 1 = 放行，走 IPv4）
   IPV6_OK_HOSTS=a.com,b.cn 额外放行 IPv6 的域名（子域自动匹配）
   NET_GUARD_VERBOSE=1      启动时打印一次规则
 
 自检：
-  TECH_ALLOW_EM=1 python3 -c "import socket;print(socket.getaddrinfo('push2his.eastmoney.com',443)[0][0])"
-  → 应输出 AddressFamily.AF_INET6
-  python3 -c "import socket;socket.getaddrinfo('push2his.eastmoney.com',443)"
-  → 应报 gaierror（东财已默认拦截）
+  python3 -c "import socket;print(socket.getaddrinfo('push2his.eastmoney.com',443)[0][0])"
+  → 应输出 AddressFamily.AF_INET
+  TECH_ALLOW_EM=0 python3 -c "import socket;socket.getaddrinfo('push2his.eastmoney.com',443)"
+  → 应报 gaierror（东财被显式关闭）
 """
 from __future__ import annotations
 
@@ -46,18 +53,57 @@ import types
 _ENABLED = os.environ.get("NET_GUARD", "1") not in ("0", "false", "no", "")
 _VERBOSE = os.environ.get("NET_GUARD_VERBOSE", "0") not in ("0", "false", "no", "")
 
-# ── 东财开关（2026-11-14 大佬定：默认一个东财请求都不发，它那边一直限流）──
-# 默认 0 = 东财族域名直接拦截（DNS 层报错，requests 层直接失败，请求不出网）
-# TECH_ALLOW_EM=1 才恢复「白名单走 IPv6」的老行为
-ALLOW_EM = os.environ.get("TECH_ALLOW_EM", "0").strip().lower() in ("1", "true", "yes", "on")
+# ── 东财开关（2026-11-17 大佬定：东财可以用，走 IPv4）──
+# 默认 1 = 东财族域名**放行**，和其他域名一样强制 IPv4
+# TECH_ALLOW_EM=0 = 重新拦截（DNS 层报错，请求不出网）
+ALLOW_EM = os.environ.get("TECH_ALLOW_EM", "1").strip().lower() in ("1", "true", "yes", "on")
 _BLOCK_LOGGED = False
 
-# ── 需要走 IPv6 的域名（2026-11-12 实测东财 K 线 IPv4 全废）──────────
-_IPV6_OK_DEFAULT = (
-    "push2his.eastmoney.com",     # 日/周/月 K 线（盘中 + 日线主数据源）
-    "push2.eastmoney.com",        # 实时快照 clist
-    "eastmoney.com",              # 兜底：所有 *.eastmoney.com 子域
-)
+# ── 需要走 IPv6 的域名「静态白名单」──
+# 已清空：2026-11-17 起改用**动态探测**（见下方 NET_PROBE），谁通用谁、v6 优先。
+# 仍可用 IPV6_OK_HOSTS 环境变量强制指定，但通常不需要了。
+_IPV6_OK_DEFAULT = ()
+
+# ── 协议族动态探测（2026-11-17 大佬定）──
+# 「东财的这个，有的机器上是 IPv4，有的机器是 IPv6，所以你最好加个探测模块。
+#   如果 IPv6 能用，那就优先用 IPv6。」
+_PROBE_ENABLED = os.environ.get("NET_PROBE", "1") not in ("0", "false", "no", "")
+_PROBE_HOSTS_DEFAULT = ("eastmoney.com",)          # 需要探测的域名族（子域匹配）
+_probe_mod = None
+_probe_tried = False
+
+
+def _get_probe():
+    """延迟加载探测模块（.pth 早期执行时 import 太重的模块有风险）"""
+    global _probe_mod, _probe_tried
+    if _probe_mod is not None or _probe_tried:
+        return _probe_mod
+    _probe_tried = True
+    try:
+        _here = os.path.dirname(os.path.abspath(__file__))
+        if _here not in sys.path:
+            sys.path.insert(0, _here)
+        try:
+            from misc.core import net_probe as _np      # 包布局（tech 仓库根在 sys.path）
+        except ImportError:
+            import net_probe as _np                    # 平铺布局（workspace/misc/core 在 sys.path）
+        _np.set_resolver(_ORIG)      # 关键：探测用**未打补丁**的 resolver，否则递归
+        _probe_mod = _np
+    except Exception:
+        _probe_mod = None
+    return _probe_mod
+
+
+def _is_probe_host(host):
+    if not host:
+        return False
+    h = host.lower().rstrip(".")
+    extra = tuple(x.strip().lower() for x in
+                  os.environ.get("NET_PROBE_HOSTS", "").split(",") if x.strip())
+    for ok in _PROBE_HOSTS_DEFAULT + extra:
+        if h == ok or h.endswith("." + ok):
+            return True
+    return False
 
 
 def _extra_hosts():
@@ -111,6 +157,28 @@ def _policy(host, port, family=0, type=0, proto=0, flags=0):
             except Exception:
                 pass
         raise sk.gaierror(-2, "东财已默认拦截（TECH_ALLOW_EM=0）: %s" % host)
+
+    # ── 动态探测：需要探测的域名族，实测谁通用谁（v6 优先）──
+    if _PROBE_ENABLED and _is_probe_host(host):
+        np = _get_probe()
+        if np is not None:
+            try:
+                fam = np.best_family(host, port or 443)
+            except Exception:
+                fam = None
+            if fam == "AF_INET6":
+                rs6 = _ORIG(host, port, sk.AF_INET6, type, proto, flags)
+                rs4 = []
+                try:
+                    rs4 = _ORIG(host, port, sk.AF_INET, type, proto, flags)
+                except Exception:
+                    pass
+                return list(rs6) + list(rs4)     # v6 优先，v4 兜底
+            if fam == "AF_INET":
+                rs = _ORIG(host, port, family, type, proto, flags)
+                v4 = [r for r in rs if r[0] == sk.AF_INET]
+                return v4 if v4 else rs
+            # 都不通 → 落到下面原样处理，不人为搞死
 
     if _is_v6_ok(host):
         try:

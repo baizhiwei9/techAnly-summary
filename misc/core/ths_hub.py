@@ -34,7 +34,10 @@ import requests
 
 # 网络出口策略（默认 IPv4；东财白名单走 v6）
 try:
-    from misc.core.net_guard import install as _net_install
+    try:
+        from misc.core.net_guard import install as _net_install
+    except ImportError:  # 平铺布局（workspace/misc/core 在 sys.path 上）
+        from net_guard import install as _net_install
     _net_install()
 except Exception:
     pass

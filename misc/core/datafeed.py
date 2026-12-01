@@ -30,22 +30,28 @@ for _p in (_here, os.path.join(_here, "..", "engine"), os.path.join(_here, "..",
     _q = os.path.normpath(_p)
 
 try:
-    from misc.core.net_guard import install as _net_install
+    try:
+        from misc.core.net_guard import install as _net_install
+    except ImportError:  # 平铺布局（workspace/misc/core 在 sys.path 上）
+        from net_guard import install as _net_install
     _net_install()
 except Exception:
     pass
 
 try:
-    import misc.core.ths_hub as THS
+    try:
+        import misc.core.ths_hub as THS
+    except ImportError:  # 平铺布局
+        import ths_hub as THS
 except Exception as _e:      # pragma: no cover
     THS = None
     print("[datafeed] ths_hub 不可用: %s" % _e, file=sys.stderr)
 
 # 东财（只用于成分股）
 # ⭐ 2026-11-12 大佬定：「不要用东财了，获取其他的」
-#    2026-11-14 收口：默认一个东财请求都不发；全库统一只听 TECH_ALLOW_EM
-#    （DF_EASTMONEY 保留兼容：设 1 但仍需 TECH_ALLOW_EM=1 才生效）
-USE_EASTMONEY = os.environ.get("TECH_ALLOW_EM", "0").strip().lower() in ("1", "true", "yes", "on")
+#    2026-11-17 大佬：「东财能用最好能用啊，用 IPv4」→ **默认放行**（net_guard 强制 v4）
+#    要关掉：TECH_ALLOW_EM=0
+USE_EASTMONEY = os.environ.get("TECH_ALLOW_EM", "1").strip().lower() in ("1", "true", "yes", "on")
 DG_MIN_GAP = float(os.environ.get("DG_MIN_GAP", "0.35"))   # 东财请求最小间隔（秒）
 DG_BREAK = int(os.environ.get("DG_BREAK", "4"))            # 连续失败几次就熔断
 _dg_last = [0.0]

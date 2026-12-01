@@ -45,7 +45,26 @@ for _sd in ("bin", "", "misc/core", "chanlun/fractal", "chanlun/ma", "chanlun/mu
             "chanlun/multiscale/vendor", "misc/engine", "misc", "wavelet", "smc",
             "misc/strategies", "misc/tools"):
     _p = os.path.join(WS, _sd)
-DEFAULT_CHAT = os.environ.get("TECH_FEISHU_CHAT") or os.environ.get("CHAN_FEISHU_CHAT") or ""
+def _default_chat() -> str:
+    """默认发送目标：环境变量 → 统一配置 notify.json（不硬编码 chat_id，仓库要公开）。
+
+    notify.json 里 feishu.default_chat = 私聊（历史默认），feishu.chat_id = 群。
+    """
+    v = os.environ.get("TECH_FEISHU_CHAT") or os.environ.get("CHAN_FEISHU_CHAT")
+    if v:
+        return v
+    try:
+        import json as _json
+        p = os.path.expanduser("~/.config/dumate/notify.json")
+        if os.path.exists(p):
+            f = (_json.load(open(p, encoding="utf-8")).get("feishu") or {})
+            return f.get("default_chat") or f.get("chat_id") or ""
+    except Exception:
+        pass
+    return ""
+
+
+DEFAULT_CHAT = _default_chat()
 
 
 def _cfg():
@@ -161,6 +180,32 @@ def send_card(title, blocks, imgs=None, chat=None, template="blue", sign=None):
                 blocks.append({"type": "img", "key": k, "alt": name})
 
     card = build_card(title, blocks, template=template, sign=sign)
+
+    # ── 2026-12-01 收口：优先走数据层统一通知库 data_hub.notify ──
+    # 目标仍是调用方给的 chat（默认私聊不变）；通知库不可用时回退本文件的老实现。
+    try:
+        _hub = os.environ.get("DATAHUB_WS") or os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+            "..", "..", "optstack")
+        _hub = os.path.abspath(_hub)
+        if os.path.isdir(os.path.join(_hub, "data_hub")) and _hub not in sys.path:
+            sys.path.insert(0, _hub)
+        from data_hub import notify as _notify
+        aid, sec = _cfg()
+        md_text = next((b.get("text") or "" for b in blocks
+                        if isinstance(b, dict) and b.get("type") == "md"), "")
+        if chat and aid and sec:
+            res = _notify.send(title, md_text, channels=("feishu",), card=card,
+                               cfg={"feishu": {"app_id": aid, "app_secret": sec,
+                                               "chat_id": chat}})
+            ch = (res.get("channels") or {}).get("feishu") or {}
+            if ch.get("ok"):
+                print("[card] sent（notify）")
+                return True
+            print("[card] notify 未成功，回退直发:", ch.get("msg"))
+    except Exception as e:                                        # noqa: BLE001
+        print("[card] notify 不可用，回退直发:", str(e)[:120])
+
     body = json.dumps({"receive_id": chat, "msg_type": "interactive",
                        "content": json.dumps(card, ensure_ascii=False)}).encode()
     req = urllib.request.Request(

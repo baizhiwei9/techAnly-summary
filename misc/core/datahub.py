@@ -70,8 +70,10 @@ def _repo_root(start):
 WS = os.environ.get("TECH_WS") or _repo_root(__file__)
 
 # ── 东财开关（2026-11-14 大佬定：默认一个东财请求都不发，它那边一直限流）──
-# 默认 0 = 所有东方财富接口一律不用；确需临时启用时 TECH_ALLOW_EM=1
-ALLOW_EM = os.environ.get("TECH_ALLOW_EM", "0").strip().lower() in ("1", "true", "yes", "on")
+# 2026-11-17 大佬：「东方财富能用最好能用啊，你可以把它使用 IPv4 啊」
+# 实测东财 IPv4 全线健康（0.16~0.22s）→ **默认放行**，net_guard 强制 IPv4。
+# 要重新关掉：TECH_ALLOW_EM=0（拦截，DNS 层直接失败）
+ALLOW_EM = os.environ.get("TECH_ALLOW_EM", "1").strip().lower() in ("1", "true", "yes", "on")
 # 顺序有讲究：最后插入的优先级最高 → bin/ 放最前 = 最低优先级，
 # 保证 import 命中真实目录，而不是 bin/ 里的兼容 shim。
 for _sd in ("bin", "", "misc/core", "chanlun/fractal", "chanlun/ma", "chanlun/multiscale",
@@ -82,7 +84,10 @@ for _sd in ("bin", "", "misc/core", "chanlun/fractal", "chanlun/ma", "chanlun/mu
 # 网络出口策略：默认 IPv4；东财行情族走 IPv6（2026-11-12 东财 K 线仅 IPv6 可达）
 # ⚠️ 必须放在 sys.path 建好之后，否则 import net_guard 会失败、退回一刀切禁 IPv6
 try:
-    from misc.core.net_guard import install as _net_install
+    try:
+        from misc.core.net_guard import install as _net_install
+    except ImportError:  # 平铺布局（workspace/misc/core 在 sys.path 上）
+        from net_guard import install as _net_install
     _net_install()
 except Exception:
     _orig_gai = socket.getaddrinfo
@@ -305,7 +310,10 @@ def _l2_tushare(sym, end, days):
         指数 : index_daily（指数无需复权）
     """
     try:
-        import misc.core.tushare_init as ti
+        try:
+            import misc.core.tushare_init as ti
+        except ImportError:  # 平铺布局
+            import tushare_init as ti
         pro = ti.get_pro()
     except Exception as e:
         log("L2 tushare init err %s" % str(e)[:80], err=True)
@@ -492,7 +500,10 @@ def _l3_ths(sym, end, days):
     本函数只处理**个股**；指数走腾讯/新浪更省事。
     """
     try:
-        import misc.core.ths_hub as TH
+        try:
+            import misc.core.ths_hub as TH
+        except ImportError:  # 平铺布局
+            import ths_hub as TH
     except Exception as e:
         log("L3 ths %s 模块不可用 %s" % (sym, str(e)[:60]), err=True)
         return []
@@ -651,7 +662,10 @@ def _sw_l1(ts_code, n):
 def _sw_l2(ts_code, n):
     """L2 TuShare：sw_daily"""
     import datetime as _dt
-    from misc.core.tushare_init import ts_call
+    try:
+        from misc.core.tushare_init import ts_call
+    except ImportError:  # 平铺布局（workspace/misc/core 在 sys.path 上）
+        from tushare_init import ts_call
     end = _dt.date.today().strftime("%Y%m%d")
     df = ts_call("sw_daily", ts_code=ts_code, end_date=end)
     if df is None or not len(df):
@@ -763,7 +777,10 @@ def trade_dates(end=None, days=60):
         cal = []
     if len(cal) < 100 or (cal and cal[-1] < end):
         try:
-            import misc.core.tushare_init as ti
+            try:
+                import misc.core.tushare_init as ti
+            except ImportError:  # 平铺布局
+                import tushare_init as ti
             pro = ti.get_pro()
             start = time.strftime("%Y%m%d", time.localtime(time.time() - 900 * 86400))
             df = pro.trade_cal(exchange="SSE", start_date=start, end_date="20991231")
@@ -783,7 +800,10 @@ def trade_dates(end=None, days=60):
 def _margin_l1_tushare(day):
     """TuShare margin_detail 全市场（含融券余额/两融余额）"""
     try:
-        import misc.core.tushare_init as ti
+        try:
+            import misc.core.tushare_init as ti
+        except ImportError:  # 平铺布局
+            import tushare_init as ti
         df = ti.ts_call("margin_detail", trade_date=d8(day))
     except Exception as e:
         log("margin tushare %s err %s" % (day, str(e)[:90]), err=True)
