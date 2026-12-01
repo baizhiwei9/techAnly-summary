@@ -220,11 +220,33 @@ def da_series_via_lib(typ, code):
     if d is None or not len(d):
         return None
     close = d.set_index("dt")["close"].astype(float)
+    # 2026-12-02 性能：Δα 是纯计算（~3s/标的），结果只取决于收盘价序列。
+    # 收盘序列不变 → 结果不变 → 按「标的 + 末根K线(日期,收盘,长度)」做磁盘缓存。
+    _tag = "%s_%s" % (str(typ), str(code).replace(".", "_"))
+    _fp = os.path.join(SERIES_CACHE, "da_%s.csv" % _tag)
+    _meta = os.path.join(SERIES_CACHE, "da_%s.stamp" % _tag)
+    _stamp = [str(close.index[-1]), round(float(close.iloc[-1]), 4), int(len(close))]
+    if os.path.exists(_fp) and os.path.exists(_meta):
+        try:
+            import json as _json
+            if _json.load(open(_meta, encoding="utf-8")) == _stamp:
+                _old = pd.read_csv(_fp, index_col=0, dtype={"trade_date": str})
+                _old.index = [str(x) for x in _old.index]
+                if "da" in _old.columns and len(_old):
+                    return _old
+        except Exception:                                        # noqa: BLE001
+            pass
     da = rolling_delta_alpha(close, N=250)
     if da is None or not len(da):
         return None
     out = pd.DataFrame({"da": da.astype(float)})
     out.index = [x.strftime("%Y%m%d") for x in pd.to_datetime(da.index)]
+    try:
+        out.to_csv(_fp)
+        import json as _json
+        _json.dump(_stamp, open(_meta, "w", encoding="utf-8"))
+    except Exception:                                            # noqa: BLE001
+        pass
     return out
 
 
@@ -378,10 +400,21 @@ CSV_PANEL_DIR = os.environ.get("RMT_PANEL_DIR", "/root/.cache/rmt_panel")
 SERIES_CACHE = os.path.join(CSV_PANEL_DIR, "series")
 
 
+# 2026-12-02 性能：面板读取进程内只做一次。
+# 背景：series_for() 为了判断「磁盘缓存是否过期」必须先知道面板最后一天，
+# 于是每个标的都调一次 panel_from_csv → 每次读 560 个 CSV / 7 秒，
+# 5 个宽基就是 35 秒纯浪费（缓存明明命中了）。这里加进程级 memo。
+_PANEL_MEMO = {}
+
+
 def panel_from_csv(panel_dir=None, days=560):
     """读 /root/.cache/rmt_panel/close_*.csv → 宽表（index=YYYYMMDD, columns=ts_code）。"""
     import glob
     d = panel_dir or CSV_PANEL_DIR
+    _key = (os.path.abspath(d), int(days))
+    _cached = _PANEL_MEMO.get(_key)
+    if _cached is not None and _cached[0] == _panel_stamp(d, days):
+        return _cached[1]
     fs = sorted(glob.glob(os.path.join(d, "close_*.csv")))[-days:]
     if not fs:
         return None
@@ -401,7 +434,28 @@ def panel_from_csv(panel_dir=None, days=560):
         return None
     out = pd.concat(rows, axis=1).T.sort_index()
     out.index.name = "trade_date"
+    _PANEL_MEMO[_key] = (_panel_stamp(d, days), out)
     return out
+
+
+def _panel_stamp(panel_dir, days=560):
+    """面板「版本戳」：最后一天 + 文件数（只看文件名，不读内容）。"""
+    import glob
+    fs = sorted(glob.glob(os.path.join(panel_dir, "close_*.csv")))[-days:]
+    if not fs:
+        return ("", 0)
+    return (os.path.basename(fs[-1]), len(fs))
+
+
+def panel_last_day(panel_dir=None, days=560):
+    """面板最后一天（只 glob 文件名，0.1s 级）—— 供缓存判断用。"""
+    d = panel_dir or CSV_PANEL_DIR
+    return _panel_stamp(d, days)[0].replace("close_", "").replace(".csv", "")
+
+
+def clear_panel_memo():
+    """面板刷新后调用，强制下次重新读。"""
+    _PANEL_MEMO.clear()
 
 
 def rmt_series_fast(ret, comps, win=60):
@@ -448,11 +502,10 @@ def series_for(name, win=60, force=False, panel_days=560, verbose=True):
     """
     os.makedirs(SERIES_CACHE, exist_ok=True)
     fp = os.path.join(SERIES_CACHE, "%s_win%d.csv" % (name, win))
-    panel = panel_from_csv(days=panel_days)
-    if panel is None:
-        raise SystemExit("RMT 面板为空：%s（先跑 bin/rmt_panel_sync.py）" % CSV_PANEL_DIR)
-    last_day = str(panel.index[-1])
-    if os.path.exists(fp) and not force:
+    # 2026-12-02 性能：缓存判断只需要「面板最后一天」，用文件名取（0.1s），
+    # 不要为了比对日期先把 560 个 CSV 全读一遍（7s × 5 标的 = 35s）。
+    last_day = panel_last_day(days=panel_days)
+    if last_day and os.path.exists(fp) and not force:
         try:
             old = pd.read_csv(fp, index_col=0, dtype={"trade_date": str})
             old.index = [str(x) for x in old.index]      # 缓存读回来是 int64，统一成 str
@@ -467,6 +520,11 @@ def series_for(name, win=60, force=False, panel_days=560, verbose=True):
                 print("[rmt] %s 缓存缺 l1/l2 列（老 schema），重算" % name, flush=True)
         except Exception:                                        # noqa: BLE001
             pass
+    panel = panel_from_csv(days=panel_days)
+    if panel is None:
+        raise SystemExit("RMT 面板为空：%s（先跑 bin/rmt_panel_sync.py）" % CSV_PANEL_DIR)
+    if str(panel.index[-1]) != last_day:      # 极端：读盘期间面板又更新了
+        last_day = str(panel.index[-1])
     code, _etf = TARGETS[name]
     dh = _datahub()
     comps = [str(x) for x in dh.get_index_components(code)]

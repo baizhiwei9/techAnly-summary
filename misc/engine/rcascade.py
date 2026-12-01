@@ -126,12 +126,22 @@ STALE_CUTOFF_HOUR = int(os.environ.get("RC_STALE_CUTOFF_HOUR", "18"))
 
 # ═══════════════════════════ 取数 ═══════════════════════════
 def _ts_code(code, typ):
-    """6 位代码 → 标准 ts_code"""
+    """代码 → 标准 ts_code。
+
+    2026-12-02 修复：调用方传进来的 code **可能已带交易所后缀**
+    （market_tech_daily 的 MFDFA_TARGETS 用的就是 "399006.SZ"），旧实现无脑再拼一次，
+    变成 "399006.SZ.SZ" / "000688.SH.SH" → DataHub 取不到 → 走 akshare 兜底
+    → 兜底也因 symbol 拼错而失败 → 重试链 + 落库锁争用，单标的一次 Δα 能耗 200 秒以上。
+    现在：已带后缀就原样返回。
+    """
+    c = str(code).strip()
     if typ in _SECTOR_TYPES:
-        return str(code)
+        return c
+    if "." in c or c.upper().startswith(("SH", "SZ")):
+        return c
     if typ == "etf" or typ == "index_sh":
-        return code + ".SH"
-    return code + ".SZ"
+        return c + ".SH"
+    return c + ".SZ"
 
 
 # 2026-11-17 新增：申万行业指数 / 同花顺行业板块 / 同花顺概念板块 也走同一套 RC
@@ -220,14 +230,19 @@ def _from_akshare(typ, code):
     if typ in _SECTOR_TYPES:
         return None                    # 板块只走 DataHub，不另写抓取
     import akshare as ak
+    # 2026-12-02：code 可能带后缀（"399006.SZ"），拼 symbol 前先剥成 6 位纯代码，
+    # 否则拼出 "sz399006.SZ" → akshare 返回空表 → `['date']` KeyError，
+    # 兜底链路形同虚设（每次都白试一遍，还打一堆 WARN）。
+    _c6 = str(code).split(".")[0].strip().upper()
+    _c6 = _c6[2:] if _c6.startswith(("SH", "SZ")) else _c6
     try:
         if typ == "etf":
-            sym = ("sh" if code.startswith("5") else "sz") + code
+            sym = ("sh" if _c6.startswith("5") else "sz") + _c6
             try:
                 d = ak.fund_etf_hist_sina(symbol=sym)
                 d = d[["date", "open", "high", "low", "close"]].copy()
             except Exception:                                    # noqa: BLE001
-                d = ak.fund_etf_hist_em(symbol=code, period="daily",
+                d = ak.fund_etf_hist_em(symbol=_c6, period="daily",
                                         start_date="20200101", end_date="20991231",
                                         adjust="")
                 d = d.rename(columns={"日期": "date", "开盘": "open", "最高": "high",
@@ -235,7 +250,7 @@ def _from_akshare(typ, code):
                 d = d[["date", "open", "high", "low", "close"]].copy()
         else:
             prefix = "sz" if typ == "index_sz" else "sh"
-            d = ak.stock_zh_index_daily(symbol=prefix + code)
+            d = ak.stock_zh_index_daily(symbol=prefix + _c6)
             d = d[["date", "open", "high", "low", "close"]].copy()
     except Exception as e:                                       # noqa: BLE001
         print("[WARN] akshare %s(%s): %s" % (typ, code, str(e)[:90]))
