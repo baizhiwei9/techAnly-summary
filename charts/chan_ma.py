@@ -12,6 +12,7 @@
 用法：
   python3 charts/chan_ma.py --target 中证500
   python3 charts/chan_ma.py --target 600519 --n 300
+  python3 charts/chan_ma.py --target 中证1000 --level h1 --n 400   # 小时线60m
 """
 import os as _os, sys as _sys
 from charts.common import *  # noqa: F401,F403  (仓库根/sys.path/网络出口/中文字体/Agg)
@@ -35,9 +36,12 @@ MODE_TEXT = {"trend_up": ("#c62828", "上涨趋势"),
 
 
 def build(target="中证500", level="day", n=400):
-    """装载数据并算均线版结构"""
+    """装载数据并算均线版结构（level: day=日线 / h1=小时线60m，走 DataHub minute_bar）"""
     tg = T.resolve(target)
-    df = T.load_day(tg)
+    if str(level).lower() in ("h1", "60", "60m", "hour"):
+        df = T.load_h1(tg, n=max(int(n or 400), 260))
+    else:
+        df = T.load_day(tg)
     if df is None or len(df) < 170:
         raise SystemExit("[ERR] %s 数据不足（%s 根）" % (target, 0 if df is None else len(df)))
     dd = M.add_ind(df)
@@ -52,6 +56,10 @@ def draw(tg, df, dd, st, out, n_show=400):
     start = max(0, total - n_show)
     view = df.iloc[start:].reset_index(drop=True)
     nv = len(view)
+    dcol = "dt" if "dt" in view.columns else ("trade_date" if "trade_date" in view.columns else None)
+    dts = pd.to_datetime(view[dcol]) if dcol else None
+    intraday = bool(dts is not None and ((dts.dt.hour != 0) | (dts.dt.minute != 0)).any())
+    lvl_txt = "小时线60m" if intraday else "日线"
     x = np.arange(nv)
     o = view["open"].values.astype(float)
     h = view["high"].values.astype(float)
@@ -235,9 +243,9 @@ def draw(tg, df, dd, st, out, n_show=400):
         pass
 
     name = tg.get("disp") or tg.get("name") if isinstance(tg, dict) else str(tg)
-    ax.set_title("缠论 · 均线版（趋势浪子原文口径）｜%s ｜近 %d 根 ｜ 笔=MA5/10 双穿 MA20 ｜ "
+    ax.set_title("缠论 · 均线版（趋势浪子原文口径）｜%s ｜ %s ｜近 %d 根 ｜ 笔=MA5/10 双穿 MA20 ｜ "
                  "线段=MA20/40 双穿 MA80 ｜ 底色=走势类型 ｜ 黄框=中枢"
-                 % (name, nv), fontsize=13, pad=10)
+                 % (name, lvl_txt, nv), fontsize=11.5 if intraday else 13, pad=10)
     ax.set_ylabel("价格", fontsize=10)
     ax.grid(True, ls=":", color="#cccccc", alpha=0.55)
     ax.legend(loc="lower right", fontsize=9, framealpha=0.93, ncol=2)
@@ -247,14 +255,14 @@ def draw(tg, df, dd, st, out, n_show=400):
     for a in (ax, axV):
         a.tick_params(labelsize=8.5)
 
-    # x 轴日期刻度（load_day 出来的列名是 dt）
+    # x 轴日期刻度（日线 YYYY-MM-DD；小时线 MM-DD HH:MM）
     step = max(nv // 10, 1)
     idxs = list(range(0, nv, step))
-    dcol = "dt" if "dt" in view.columns else ("trade_date" if "trade_date" in view.columns else None)
-    if dcol:
-        dates = pd.to_datetime(view[dcol]).dt.strftime("%Y-%m-%d").values
+    if dts is not None:
+        dates = dts.dt.strftime("%m-%d %H:%M" if intraday else "%Y-%m-%d").values
         axV.set_xticks(idxs)
-        axV.set_xticklabels([dates[i] for i in idxs], rotation=0, fontsize=8.5)
+        axV.set_xticklabels([dates[i] for i in idxs],
+                            rotation=30 if intraday else 0, fontsize=8.5)
         plt.setp(ax.get_xticklabels(), visible=False)
     else:
         axV.set_xlabel("K 线序号")
@@ -267,7 +275,8 @@ def draw(tg, df, dd, st, out, n_show=400):
 def main():
     ap = argparse.ArgumentParser(description="缠论均线版单图")
     ap.add_argument("--target", "--index", dest="target", default="中证500")
-    ap.add_argument("--level", default="day")
+    ap.add_argument("--level", default="day", choices=["day", "h1"],
+                    help="day=日线 / h1=小时线60m（走 DataHub minute_bar）")
     ap.add_argument("--n", type=int, default=400, help="图上显示最近多少根（判定用全量）")
     ap.add_argument("--out", default=None)
     ap.add_argument("--push", action="store_true", help="推 QQ + 飞书")
