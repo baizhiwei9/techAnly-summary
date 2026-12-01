@@ -4,7 +4,7 @@
 =====================================================================
 大佬 2026-11-13：「techAnly 这个玩意你不要取数了，你就用 DataHub 来取数」。
 本文件**只做三件事**：
-  1. 惰性 import `optstack/data_hub`（失败静默，返回 None）
+  1. 惰性 import DataHub 的 `data_hub`（AnchorStructor 布局 / 旧 optstack 均可，失败静默返回 None）
   2. 把 data_hub 的返回**字段名对齐**成技术库老口径（date→dt / vol→volume）
   3. 每个函数失败一律返回 None/[]，**绝不抛异常** → 调用方自然降级老链路
 
@@ -57,11 +57,21 @@ def _pd():
 
 
 def _candidates():
-    """含 data_hub 包的根目录候选（DATA_HUB_PATH > WS/optstack > 向上探测）"""
+    """含 data_hub 包的根目录候选。
+
+    优先级：DATA_HUB_PATH（显式）→ AnchorStructor 布局 → WS/optstack（旧布局）→ 向上探测。
+    2026-12-02：本地 DataHub 从 workspace/optstack 迁到 AnchorStructor 兄弟目录，
+    这里必须同时兼容，否则一律「不可用，降级老链路」。
+    """
     out = []
     env = os.environ.get("DATA_HUB_PATH")
     if env:
         out.append(os.path.abspath(os.path.expanduser(env)))
+    # AnchorStructor 布局：<root>/datahub-multi-tier，root 可是 WS 的上级或家目录
+    for _base in (os.path.dirname(WS), WS, os.path.expanduser("~")):
+        out.append(os.path.join(_base, "AnchorStructor", "datahub-multi-tier"))
+        out.append(os.path.join(_base, "datahub-multi-tier"))
+    out.append("/root/AnchorStructor/datahub-multi-tier")
     out.append(os.path.join(WS, "optstack"))
     out.append(WS)
     d = WS
