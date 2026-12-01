@@ -125,7 +125,7 @@ def chan_geometry(hb):
 
 
 # ─────────── 画图 ───────────
-def draw(name, level="h1", n=120, out=None, show_macd=True):
+def draw(name, level="h1", n=120, out=None, show_macd=True, label=None):
     if level == "h1":
         # ① data_hub `minute_bar`（要 volume；C.fetch_60 只返回 OHLC 四列）
         df = None
@@ -146,7 +146,16 @@ def draw(name, level="h1", n=120, out=None, show_macd=True):
                 if "volume" not in df.columns:
                     df["volume"] = 0.0
     else:
-        df = C.fetch_daily(dict((x[0], x[1]) for x in C.IDX)[name])
+        # ⚠️ 2026-12-01：支持任意指数 ts_code（如 931775.CSI 中证房地产），
+        #    不在 C.IDX 名单里时按 code 直取，便于理财监测等场景复用同口径出图
+        _code = dict((x[0], x[1]) for x in C.IDX).get(name)
+        if _code is None:
+            _c = str(name)
+            if len(_c) >= 9 and _c[-4] == "." and _c.replace(".", "").isalnum():
+                _code = _c          # 形如 931775.CSI / 000300.SH
+            else:
+                raise RuntimeError("未知标的: %s（不在宽基名单且不是 ts_code）" % name)
+        df = C.fetch_daily(_code)
         if df is not None:
             df = df.rename(columns={"dt": "Date"})
             if "volume" not in df.columns:
@@ -286,7 +295,7 @@ def draw(name, level="h1", n=120, out=None, show_macd=True):
     zpos_txt = {"in": "中枢内", "above": "中枢上方", "below": "中枢下方"}.get(ck.get("zpos"), "-")
     lv = LV_TXT.get(level, level)
     ts_txt = last_ts.strftime("%Y-%m-%d %H:%M") if level == "h1" else last_ts.strftime("%Y-%m-%d")
-    fig.suptitle("%s · %s ｜ 级别：%s ｜ 版本：%s" % (name, ts_txt, lv, VER),
+    fig.suptitle("%s · %s ｜ 级别：%s ｜ 版本：%s" % (label or name, ts_txt, lv, VER),
                  fontsize=16, fontweight="bold", y=0.975)
     sub = ("收盘 %.2f ｜ 阶段：%s ｜ 中枢位置：%s ｜ 中枢 %.2f~%.2f ｜ 背驰：%s"
            % (P, stage, zpos_txt, zs[0], zs[1], div)) if zs else \
@@ -312,9 +321,11 @@ def draw(name, level="h1", n=120, out=None, show_macd=True):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--index", default="中证500", choices=[x[0] for x in C.IDX])
+    ap.add_argument("--index", default="中证500",
+                    help="宽基名称（沪深300/中证500/…）或任意指数 ts_code（如 931775.CSI）")
     ap.add_argument("--level", default="h1", choices=["h1", "day"])
     ap.add_argument("--n", type=int, default=120, help="图上显示最近多少根K线（判定仍用全量）")
+    ap.add_argument("--label", default=None, help="图上显示名称（默认与 --index 相同）")
     ap.add_argument("--out", default=None)
     ap.add_argument("--all", action="store_true", help="5 指数小时线各出一张")
     a = ap.parse_args()
@@ -330,7 +341,7 @@ def main():
                 print("[ERR]", nm, str(e)[:200], flush=True)
         return 0 if paths else 1
 
-    p = draw(a.index, a.level, a.n, a.out)
+    p = draw(a.index, a.level, a.n, a.out, label=a.label)
     print("[OK]", p)
     return 0
 

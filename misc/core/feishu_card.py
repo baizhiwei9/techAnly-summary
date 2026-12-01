@@ -161,6 +161,32 @@ def send_card(title, blocks, imgs=None, chat=None, template="blue", sign=None):
                 blocks.append({"type": "img", "key": k, "alt": name})
 
     card = build_card(title, blocks, template=template, sign=sign)
+
+    # ── 2026-12-01 收口：优先走数据层统一通知库 data_hub.notify ──
+    # 目标仍是调用方给的 chat（默认私聊不变）；通知库不可用时回退本文件的老实现。
+    try:
+        _hub = os.environ.get("DATAHUB_WS") or os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+            "..", "..", "optstack")
+        _hub = os.path.abspath(_hub)
+        if os.path.isdir(os.path.join(_hub, "data_hub")) and _hub not in sys.path:
+            sys.path.insert(0, _hub)
+        from data_hub import notify as _notify
+        aid, sec = _cfg()
+        md_text = next((b.get("text") or "" for b in blocks
+                        if isinstance(b, dict) and b.get("type") == "md"), "")
+        if chat and aid and sec:
+            res = _notify.send(title, md_text, channels=("feishu",), card=card,
+                               cfg={"feishu": {"app_id": aid, "app_secret": sec,
+                                               "chat_id": chat}})
+            ch = (res.get("channels") or {}).get("feishu") or {}
+            if ch.get("ok"):
+                print("[card] sent（notify）")
+                return True
+            print("[card] notify 未成功，回退直发:", ch.get("msg"))
+    except Exception as e:                                        # noqa: BLE001
+        print("[card] notify 不可用，回退直发:", str(e)[:120])
+
     body = json.dumps({"receive_id": chat, "msg_type": "interactive",
                        "content": json.dumps(card, ensure_ascii=False)}).encode()
     req = urllib.request.Request(
