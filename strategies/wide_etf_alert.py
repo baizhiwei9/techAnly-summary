@@ -278,8 +278,10 @@ def send_mail(results, fired):
         p = subprocess.run([sys.executable, SEND_EMAIL, '--subject', subject,
                             '--body-file', tmp],
                            capture_output=True, text=True, timeout=150)
+        # stdout 只留报告正文（market_tech_daily 的 etf_flow_block 直接取整段
+        # stdout 当日报段落），状态行必须走 stderr，否则会混进日报。
         print('[etf-flow mail] rc=%d %s'
-              % (p.returncode, (p.stdout or '').strip()[:200]))
+              % (p.returncode, (p.stdout or '').strip()[:200]), file=sys.stderr)
         if p.returncode != 0:
             print('[etf-flow mail] %s' % (p.stderr or '')[:300], file=sys.stderr)
         return p.returncode == 0
@@ -315,7 +317,7 @@ def run(send=True, lookback=DEFAULT_LOOKBACK, force_refresh=False):
         if fresh:
             sent = send_mail(results, fresh)
         else:
-            print('[etf-flow] 信号在去重窗口内（同一天已发过），跳过')
+            print('[etf-flow] 信号在去重窗口内（同一天已发过），跳过', file=sys.stderr)
     _report_health(True, '', g=g, results=results, integrity=integ)
     return {'ok': True, 'block': block, 'results': results,
             'fired': fired, 'mail_sent': sent, 'error': '',
