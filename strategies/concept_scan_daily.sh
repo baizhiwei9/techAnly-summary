@@ -53,12 +53,19 @@ if [ $rc -eq 0 ]; then
 else
     echo "[$(date '+%F %T')] FAILED rc=$rc" >> "$LOG"
     # 失败告警：直接发一条纯文本到 QQ，避免静默失败
+    # 2026-12-01 统一走 DataHub 通知（自动带【机器名·任务名】）
     python3 - <<'PY' 2>/dev/null || true
-import subprocess, os
-msg = "⚠️ 概念拓扑缠论选股 执行失败，请查看 .cache/concept_scan_daily.log"
-subprocess.run(["openclaw","message","send","--channel","qqbot",
-                "--target", os.environ.get("CS_QQ_TARGET",""),
-                "--message", msg], capture_output=True, timeout=120)
+import os, sys
+sys.path.insert(0, os.path.join(os.environ.get("OPENCLAW_WORKSPACE",
+                                               os.path.expanduser("~/.openclaw/workspace")), "optstack"))
+from data_hub import notify
+kw = {}
+tgt = os.environ.get("CS_QQ_TARGET", "")
+if tgt:
+    kw["cfg"] = {"qq": {"target": tgt}}
+notify.send("⚠️ 概念拓扑缠论选股 执行失败",
+            "请查看 .cache/concept_scan_daily.log",
+            channels=("qq",), task="概念扫描", **kw)
 PY
 fi
 
