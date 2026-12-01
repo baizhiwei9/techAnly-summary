@@ -4,7 +4,14 @@
 import ast, os, subprocess, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-os.environ.setdefault("DATA_HUB_PATH", "/root/.openclaw/workspace/optstack")
+if not os.environ.get("DATA_HUB_PATH"):
+    # 2026-12-02：优先 AnchorStructor 布局，其次旧 workspace/optstack
+    for _c in ("/root/AnchorStructor/datahub-multi-tier",
+               os.path.expanduser("~/AnchorStructor/datahub-multi-tier"),
+               "/root/.openclaw/workspace/optstack"):
+        if os.path.isdir(_c):
+            os.environ["DATA_HUB_PATH"] = _c
+            break
 
 ok = True
 def chk(name, cond, extra=""):
@@ -55,7 +62,7 @@ chk("输出含图路径", ".png" in r.stdout)
 print("\n⑤ 数据层（只读 EDB）")
 r2 = subprocess.run([sys.executable, sp, "--days", "250", "--json"],
                     capture_output=True, text=True, timeout=400,
-                    env={**os.environ, "DATA_HUB_PATH": "/root/.openclaw/workspace/optstack"})
+                    env={**os.environ})
 import json
 try:
     j = json.loads(r2.stdout[r2.stdout.index("{"):r2.stdout.rindex("}")+1])
