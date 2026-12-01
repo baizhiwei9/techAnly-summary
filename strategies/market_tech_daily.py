@@ -35,7 +35,20 @@ socket.getaddrinfo = lambda *a, **k: [r for r in _orig_gai(*a, **k)
                                      if r[0] == socket.AF_INET]
 
 WS = os.environ.get("OPENCLAW_WORKSPACE") or (__import__("ocsecrets").workspace())
-REPO = os.environ.get("TECHANLY_DIR") or os.path.expanduser("~/techAnly-summary")
+def _find_repo():
+    """本仓库根目录。2026-12-02 起统一放 AnchorStructor 下（兄弟目录布局），
+    旧位置 ~/techAnly-summary 仅作兜底 —— 不写死任何一个，避免「换了位置就找不到」。"""
+    for c in (os.environ.get("TECHANLY_DIR") or "",
+              os.path.join(os.path.dirname(os.path.dirname(
+                  os.path.dirname(os.path.abspath(__file__)))), "techAnly-summary"),
+              os.path.expanduser("~/AnchorStructor/techAnly-summary"),
+              os.path.expanduser("~/techAnly-summary")):
+        if c and os.path.isdir(c):
+            return c
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+REPO = _find_repo()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 CHAT_PUSH = os.environ.get("CHAN_FEISHU_CHAT") or os.environ.get("FEISHU_CHAT_DM") or os.environ.get("FEISHU_CHAT_ID", "")
@@ -232,6 +245,15 @@ def _da_panel_refresh(days=560):
         # keep 与 days 对齐：rmt_rc.series_for(panel_days=560) 要用 560 个交易日
         n = PS.sync(days=days, keep=days, verbose=False)
         print("[mfdfa] 面板同步 +%d 日（keep=%s）" % (n, days))
+        # 2026-12-02：面板刚变过，必须让 rmt_rc 的进程内 memo 失效，
+        # 否则后面 series_for() 会拿同步前的旧面板判断缓存是否过期。
+        if n:
+            try:
+                sys.path.insert(0, REPO)
+                from charts import rmt_rc as _RRC
+                _RRC.clear_panel_memo()
+            except Exception:                                    # noqa: BLE001
+                pass
         return n
     except Exception as e:                                       # noqa: BLE001
         print("[WARN] 面板同步失败（用现有面板继续）: %s" % str(e)[:150])
