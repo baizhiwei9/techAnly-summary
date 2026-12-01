@@ -469,7 +469,7 @@ def eyby_block():
         return None
 
 
-def etf_flow_block():
+def etf_flow_block(timeout_s=600):
     """五大宽基 ETF 净申赎监控 · 文字 + 触发时统一邮件。
 
     2026-11-13 大佬：「就在大盘技术拆解这块，加一个这几个宽基指数的 ETF 的
@@ -478,22 +478,34 @@ def etf_flow_block():
     那就发提醒邮件。流出也是，如果大于 100 亿，也要发邮件提醒。
     是 5 个宽基指数都检查完了再统一发邮件。」
 
-    全部逻辑在 bin/wide_etf_alert.py（纯脚本 0 token），
+    全部逻辑在 strategies/wide_etf_alert.py（纯脚本 0 token），
     数据层是 DataHub `etf_net_flow`（本文件不做任何抓取）。
+
+    ⚠️ 2026-12-01 事故：tushare 代理 `ttx.dailyfetch.top` 抽风时，etf_net_flow 会
+    对每个缺失交易日反复重试（3 次 × 30s 读超时 + akshare + 单只降级），
+    单这一块就吃掉 50+ 分钟，把整份日报拖过预算 → 拓扑图那段 raise → 不推送。
+    这里改用**子进程 + 硬超时**（默认 600s）：超时直接 kill，放弃 ETF 段、
+    照常出报告。（不用 signal：数据层内层有 except Exception，会把
+    SIGALRM 的 TimeoutError 吃掉、继续重试，等于没限时。）
     """
     try:
-        import wide_etf_alert as A
+        _script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "wide_etf_alert.py")
+        _r = subprocess.run([sys.executable, _script, "--mail"],
+                            capture_output=True, text=True,
+                            timeout=max(30, int(timeout_s)))
     except Exception as e:
-        print("[WARN] wide_etf_alert 不可用:", str(e)[:120])
-        return None
-    try:
-        r = A.run(send=True)          # 内部：5 个全查完 → 有触发才统一发一封（带 7 天去重）
-        globals()['_ETF_FLOW'] = r
-        return {'txt': r.get('block') or '', 'fired': r.get('fired') or [],
-                'mail_sent': r.get('mail_sent')}
-    except Exception as e:
+        # TimeoutExpired / 启动失败 → 整块跳过，不影响报告其它部分
         print("[WARN] etf_flow_block:", str(e)[:180])
         return None
+    _block = (_r.stdout or "").strip()
+    if _r.returncode != 0 and not _block:
+        print("[WARN] etf_flow_block rc=%s: %s"
+              % (_r.returncode, (_r.stderr or "")[:150]))
+        return None
+    if _r.returncode != 0:
+        print("[WARN] etf_flow_block rc=%s（仍用已产出段落）" % _r.returncode)
+    return {'txt': _block, 'fired': [], 'mail_sent': None}
 
 
 def _mfdfa_state_path():
@@ -1415,10 +1427,15 @@ def main():
         #          ② 每个出图子进程的超时都**按剩余时间预算动态收敛**；
         #          ③ 总时长超预算就**直接跳过该图**先推送，图可以明天补，报告不能丢。
         _elapsed = __import__("time").time() - _t_start
-        if _elapsed > 2700:
-            print("[topo5] 已跑 %ds，超总预算 2700s → 跳过拓扑图，直接推送" % _elapsed, flush=True)
-            raise RuntimeError("skip-topo-deadline")
+        # ⚠️ 2026-12-01 事故：这个 raise 原本在 try 外面 → 超预算时直接冒泡到 main()
+        #    退出，**连文字都不推送**（11-30、12-01 连续两个交易日日报没发出去）。
+        #    设计本意是「超预算就跳过拓扑图、照常推送」→ 必须放进下面的 try 里，
+        #    由 except 兜住后继续走推送流程。
         try:
+            if _elapsed > 2700:
+                print("[topo5] 已跑 %ds，超总预算 2700s → 跳过拓扑图，直接推送"
+                      % _elapsed, flush=True)
+                raise RuntimeError("skip-topo-deadline")
             _tp = os.path.join(WS, ".cache", "five_topo_%s.png" % _dd)
             # 先增量刷新全市场逐日收盘面板（否则拓扑图会停在上次刷新的日期）
             try:

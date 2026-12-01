@@ -68,14 +68,26 @@ DEFAULT_CHAT = _default_chat()
 
 
 def _cfg():
-    """飞书应用凭据：优先环境变量，其次 workspace 同级 openclaw.json（本机部署形态）。"""
+    """飞书应用凭据：优先环境变量，其次 openclaw.json（本机部署形态，多候选探测）。"""
     aid = os.environ.get("FEISHU_APP_ID")
     sec = os.environ.get("FEISHU_APP_SECRET")
     if aid and sec:
         return aid, sec
-    p = os.path.join(os.path.dirname(WS), "openclaw.json")
-    c = json.load(open(p, encoding="utf-8"))["channels"]["feishu"]
-    return c["appId"], c["appSecret"]
+    # ⚠️ 2026-12-01 事故：本文件搬进 techAnly-summary 后 WS=仓库根，
+    #    dirname(WS) 变成 /root → 只找 /root/openclaw.json（不存在）→ 取 token 必失败，
+    #    日报文字生成了却一条都发不出去。改为按候选路径探测，兼容
+    #    「workspace 内」与「独立仓库」两种部署形态。
+    cands = [
+        os.environ.get("OPENCLAW_CONFIG") or "",
+        os.path.join(os.path.dirname(WS), "openclaw.json"),
+        os.path.expanduser("~/.openclaw/openclaw.json"),
+    ]
+    for p in cands:
+        if p and os.path.exists(p):
+            c = json.load(open(p, encoding="utf-8"))["channels"]["feishu"]
+            return c["appId"], c["appSecret"]
+    raise FileNotFoundError("找不到 openclaw.json（已试 %s）"
+                            % [x for x in cands if x])
 
 
 def token():
