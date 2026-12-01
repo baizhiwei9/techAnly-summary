@@ -29,18 +29,33 @@
 """
 import os, sys, json, hashlib, base64, socket, time, argparse, urllib.request, urllib.parse
 
-WS = os.path.expanduser("~/.openclaw/workspace")
+WS = (os.environ.get("OPENCLAW_WORKSPACE")
+      or os.environ.get("STANDALONE_WORKSPACE")
+      or os.path.expanduser("~/.openclaw/workspace"))
 sys.path.insert(0, os.path.join(WS, "bin"))
 _o = socket.getaddrinfo
 socket.getaddrinfo = lambda *a, **k: [r for r in _o(*a, **k) if r[0] == socket.AF_INET]
 
-CFG = os.path.join(os.path.dirname(WS), "openclaw.json")
 DEFAULT_TARGET = os.environ.get("CHAN_QQ_TARGET") or os.environ.get("QQ_DEFAULT_TARGET", "")
+
+
+def _cfg_path():
+    """openclaw.json 多候选探测（standalone 部署 WS=仓库根时 dirname(WS) 不适用）。"""
+    cands = [
+        os.environ.get("OPENCLAW_CONFIG") or "",
+        os.path.join(os.path.dirname(WS), "openclaw.json"),
+        os.path.expanduser("~/.openclaw/openclaw.json"),
+    ]
+    for p in cands:
+        if p and os.path.exists(p):
+            return p
+    raise FileNotFoundError("找不到 openclaw.json（已试 %s）"
+                            % [x for x in cands if x])
 
 
 # ───────────────────────── 鉴权 ─────────────────────────
 def app_creds(account="default"):
-    c = json.load(open(CFG, encoding="utf-8"))["channels"]["qqbot"]
+    c = json.load(open(_cfg_path(), encoding="utf-8"))["channels"]["qqbot"]
     if account == "default":
         return c["appId"], c["clientSecret"]
     a = (c.get("accounts") or {}).get(account) or {}

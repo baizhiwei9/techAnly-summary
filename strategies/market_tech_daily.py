@@ -733,10 +733,34 @@ def mfdfa_email_alerts(dry_run=False):
     return ok
 
 
+def _feishu_app_creds():
+    """飞书应用凭据：环境变量 → openclaw.json 多候选路径。
+
+    ⚠️ 2026-12-01：本文件在 standalone 部署里 WS=仓库根，dirname(WS) 是上一级，
+    只找 `<上一级>/openclaw.json` 一定失败；与 misc/core/feishu_card._cfg 保持
+    同一套候选，避免主推送正常、兜底 feishu_push 却必挂（11-30 事故）。
+    """
+    aid = os.environ.get("FEISHU_APP_ID")
+    sec = os.environ.get("FEISHU_APP_SECRET")
+    if aid and sec:
+        return aid, sec
+    cands = [
+        os.environ.get("OPENCLAW_CONFIG") or "",
+        os.path.join(os.path.dirname(WS), "openclaw.json"),
+        os.path.expanduser("~/.openclaw/openclaw.json"),
+    ]
+    for p in cands:
+        if p and os.path.exists(p):
+            c = json.load(open(p, encoding="utf-8"))["channels"]["feishu"]
+            return c["appId"], c["appSecret"]
+    raise FileNotFoundError("找不到 openclaw.json（已试 %s）"
+                            % [x for x in cands if x])
+
+
 def feishu_push(text, title):
     import urllib.request
-    c = json.load(open(os.path.join(os.path.dirname(WS), "openclaw.json"), encoding="utf-8"))["channels"]["feishu"]
-    b = json.dumps({"app_id": c["appId"], "app_secret": c["appSecret"]}).encode()
+    aid, sec = _feishu_app_creds()
+    b = json.dumps({"app_id": aid, "app_secret": sec}).encode()
     req = urllib.request.Request(
         "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
         data=b, headers={"Content-Type": "application/json"})
@@ -1432,8 +1456,10 @@ def main():
         #    设计本意是「超预算就跳过拓扑图、照常推送」→ 必须放进下面的 try 里，
         #    由 except 兜住后继续走推送流程。
         try:
-            if _elapsed > 2700:
-                print("[topo5] 已跑 %ds，超总预算 2700s → 跳过拓扑图，直接推送"
+            # 阈值必须低于外部 cron 的 kill 线（2400s），否则进程先被杀、这段
+            # 「跳过图先推送」永远执行不到（2026-12-01 复核发现）。
+            if _elapsed > 2100:
+                print("[topo5] 已跑 %ds，超总预算 2100s → 跳过拓扑图，直接推送"
                       % _elapsed, flush=True)
                 raise RuntimeError("skip-topo-deadline")
             _tp = os.path.join(WS, ".cache", "five_topo_%s.png" % _dd)
@@ -1450,14 +1476,14 @@ def main():
             if not os.path.exists(_tp):
                 # 出图前再查一次预算（面板刷新可能已经吃掉 300s）
                 _el2 = __import__("time").time() - _t_start
-                if _el2 > 2700:
+                if _el2 > 2100:
                     print("[topo5] 已跑 %ds，跳过出图直接推送" % _el2, flush=True)
                     raise RuntimeError("skip-topo-deadline")
                 _r = _sp.run([sys.executable, os.path.join(REPO, "charts", "five_topo.py"),
                               "--panel", os.environ.get("TOPO_PANEL_DIR") or os.path.expanduser("~/.cache/topo5"),
                               "--days", "60", "--out", _tp],
                              capture_output=True, text=True,
-                             timeout=max(60, min(1500, 2700 - _el2)),
+                             timeout=max(60, min(1500, 2100 - _el2)),
                              cwd=REPO, env=_chart_env)
                 for _ln in (_r.stdout or "").splitlines()[-3:]:
                     print("[topo]", _ln)
