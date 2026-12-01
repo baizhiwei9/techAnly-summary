@@ -1040,6 +1040,17 @@ def push_feishu_card(text, title, tag='main', signature=None):
     card = {'config': {'wide_screen_mode': True},
             'header': {'title': {'tag': 'plain_text', 'content': title}, 'template': 'blue'},
             'elements': els}
+    # 2026-12-01 统一收口：优先 data_hub.notify（带【机器名·任务名】），未就绪才走原 CLI
+    try:
+        import _notify
+        res = _notify.send(title, text, channels=("feishu",), card=card)
+        if (res.get("channels") or {}).get("feishu", {}).get("ok"):
+            return True, "success（data_hub.notify）"
+        print("[flow_diag] 统一库未就绪，回落 feishu_push_card：%s"
+              % ((res.get("channels") or {}).get("feishu", {}).get("msg") or res.get("reason")))
+    except Exception as exc:                                      # noqa: BLE001
+        print("[flow_diag] 统一库异常，回落 feishu_push_card：%s" % exc)
+
     cf = os.path.join(CACHE, f'card_{tag}_{D8}.json')
     json.dump(card, open(cf, 'w', encoding='utf-8'), ensure_ascii=False)
     p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'feishu_push_card.py'),

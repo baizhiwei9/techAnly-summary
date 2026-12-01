@@ -16,8 +16,8 @@
 
 边界
 ----
-- **不写死 chat_id / 邮箱 / 密钥**：绑定来自环境变量、DataHub 统一配置
-  （config.local.json / secrets.env 的 secrets 段）或 ocsecrets（生产机）。
+- **不写死 chat_id / 邮箱 / 密钥**：绑定来自 ocsecrets（生产机）、环境变量，
+  或运行期配置 ``~/.openclaw/openclaw.json``（文件本身不入库）。
 - ``data_hub`` 不可导入或本应用没配齐时，``send`` 返回 ``{"ok": False, "reason": …}``，
   调用方据此回落脚本自带通道（各脚本保留原实现），不会因统一改造打断日更。
 - 飞书通道是**纯文本**（统一库不发卡片/图）；要图走邮件内联图，或把图路径写进正文。
@@ -40,11 +40,6 @@ _STATE = None
 
 # ── 运行环境 ────────────────────────────────────────────────────────
 def _workspace() -> str:
-    """DataHub 私有库所在数据根。
-
-    2026-11-28：不再兜底硬编码 ``~/.openclaw/workspace``；没配置就返回空串，
-    由调用方跳过（data_hub 若已 pip/venv 安装则无需数据根）。
-    """
     for key in ("OPENCLAW_WORKSPACE", "WS", "WORKSPACE"):
         v = (os.environ.get(key) or "").strip()
         if v and os.path.isdir(v):
@@ -56,7 +51,7 @@ def _workspace() -> str:
             return ws
     except Exception:
         pass
-    return ""
+    return os.path.expanduser("~/.openclaw/workspace")
 
 
 def _ensure_datahub() -> bool:
@@ -64,12 +59,11 @@ def _ensure_datahub() -> bool:
     if "data_hub" in sys.modules:
         return True
     ws = _workspace()
-    if ws:
-        for p in (os.path.join(ws, "optstack"), os.path.join(ws, "datahub"),
-                  os.path.join(ws, "projects", "datahub-multi-tier"),
-                  os.path.join(ws, "datahub-multi-tier")):
-            if os.path.isdir(p) and p not in sys.path:
-                sys.path.append(p)      # append：不抢调用方已有优先序
+    for p in (os.path.join(ws, "optstack"), os.path.join(ws, "datahub"),
+              os.path.join(ws, "projects", "datahub-multi-tier"),
+              os.path.join(ws, "datahub-multi-tier")):
+        if os.path.isdir(p) and p not in sys.path:
+            sys.path.append(p)          # append：不抢调用方已有优先序
     try:
         import data_hub.notify  # noqa: F401
         return True
@@ -77,29 +71,33 @@ def _ensure_datahub() -> bool:
         return False
 
 
-def _dh_secret(name: str, default: str = "") -> str:
-    """DataHub 统一配置里的凭据（config.local.json / secrets.env 的 secrets 段）。"""
-    try:
-        from data_hub import get_secret as _g
-        return (_g(name, default) or default or "").strip()
-    except Exception:
-        return (default or "").strip()
+def _openclaw_cfg() -> dict:
+    for p in ((os.environ.get("OPENCLAW_CONFIG") or "").strip(),
+              os.path.expanduser("~/.openclaw/openclaw.json")):
+        if p and os.path.isfile(p):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                return {}
+    return {}
 
 
 def _secrets():
-    """飞书/邮件绑定：一律走 DataHub 统一配置（loader 内部处理 env 覆盖）→ ocsecrets。"""
+    """飞书/邮件绑定：环境变量 → openclaw.json（运行期配置）→ ocsecrets。"""
+    f = ((_openclaw_cfg().get("channels") or {}).get("feishu") or {})
     feishu = {
-        "app_id": _dh_secret("FEISHU_APP_ID"),
-        "app_secret": _dh_secret("FEISHU_APP_SECRET"),
-        "chat_id": (_dh_secret("FEISHU_CHAT_DM") or _dh_secret("FEISHU_CHAT_ID")),
-        "webhook_url": _dh_secret("FEISHU_WEBHOOK_URL"),
+        "app_id": (os.environ.get("FEISHU_APP_ID") or f.get("appId") or "").strip(),
+        "app_secret": (os.environ.get("FEISHU_APP_SECRET") or f.get("appSecret") or "").strip(),
+        "chat_id": (os.environ.get("FEISHU_CHAT_DM")
+                    or os.environ.get("FEISHU_CHAT_ID") or "").strip(),
+        "webhook_url": (os.environ.get("FEISHU_WEBHOOK_URL") or "").strip(),
     }
     email = {
         "to": [x.strip() for x in
-               (_dh_secret("TECHANLY_MAIL_TO") or _dh_secret("EMAIL_TO")
-                or _dh_secret("MAIL_DEFAULT_TO")).split(",")
+               (os.environ.get("TECHANLY_MAIL_TO") or os.environ.get("EMAIL_TO") or "").split(",")
                if x.strip()],
-        "from": _dh_secret("EMAIL_FROM"),
+        "from": (os.environ.get("EMAIL_FROM") or "").strip(),
     }
     try:
         import ocsecrets
@@ -168,7 +166,14 @@ def state() -> dict:
 
 
 def available() -> bool:
-    return bool(init().get("activated"))
+    """本应用绑定或**全局配置**任一可用即视为可用（2026-12-01 起回落全局）。"""
+    if init().get("activated"):
+        return True
+    try:
+        from data_hub import notify
+        return not bool(notify.missing().get("feishu") or {}) and not notify.missing()
+    except Exception:
+        return False
 
 
 # ── 发送 ────────────────────────────────────────────────────────────
@@ -176,12 +181,16 @@ def send(title: str, body: str, *, images=None, channels=None,
          card=None, dry_run: bool = False) -> dict:
     """发一条通知。返回 ``{"ok", "reason"?, "via"?, "channels"?…}``。"""
     st = init()
-    if not st.get("activated"):
-        return {"ok": False, "app": APP, "reason": st.get("reason") or "统一通知库未就绪"}
+    use_app = APP if st.get("activated") else None
     try:
         from data_hub import notify
+        # 本应用绑定没配齐时**回落到全局配置**（大佬 2026-12-01：全部统一走 DataHub，
+        # 不要在仓库里留第二套通道）。只有连全局都没配好才真的失败。
         res = notify.send(title, body, channels=channels, images=images,
-                          card=card, dry_run=dry_run, app=APP) or {}
+                          card=card, dry_run=dry_run, app=use_app) or {}
+        if use_app is None and not res.get("ok"):
+            return {"ok": False, "app": APP,
+                    "reason": "本应用与全局配置都未就绪：%s" % (st.get("reason") or "")}
         res["via"] = "data_hub.notify"
         res.setdefault("app", APP)
         return res
