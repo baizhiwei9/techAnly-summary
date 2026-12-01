@@ -100,7 +100,9 @@ def _trade_calendar():
       3. 都没有 → None（调用方退化为工作日估算）
     """
     # 1) DataHub 内部日历
-    for probe in ('optstack', os.path.join(WS, 'optstack')):
+    # 2026-12-02：optstack 已迁到 AnchorStructor 布局，两处都探
+    for probe in ('optstack', os.path.join(WS, 'optstack'),
+                  '/root/AnchorStructor/datahub-multi-tier'):
         try:
             if probe not in sys.path:
                 sys.path.insert(0, probe)

@@ -47,6 +47,8 @@ from charts.common import *  # noqa: F401,F403
 if not os.environ.get("DATA_HUB_PATH"):
     for _c in (os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "..",
                             ".openclaw", "workspace", "optstack"),
+               "/root/AnchorStructor/datahub-multi-tier",
+               os.path.expanduser("~/AnchorStructor/datahub-multi-tier"),
                "/root/.openclaw/workspace/optstack"):
         if os.path.isdir(_c):
             os.environ["DATA_HUB_PATH"] = os.path.abspath(_c)

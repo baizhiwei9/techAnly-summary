@@ -262,6 +262,9 @@ def _datahub():
     cands.append(os.path.join(os.path.dirname(WS), "datahub-multi-tier"))
     cands.append(os.path.join(os.path.dirname(WS), "datahub-three-tier"))  # 兼容旧目录名
     cands.append(os.path.join(WS, "optstack"))
+    # 2026-12-02：AnchorStructor 布局（迁机器后 optstack 不复存在）
+    cands.append("/root/AnchorStructor/datahub-multi-tier")
+    cands.append(os.path.expanduser("~/AnchorStructor/datahub-multi-tier"))
     cands.append("/root/.openclaw/workspace/optstack")
     for base in cands:
         if not os.path.isdir(base):
