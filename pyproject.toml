@@ -7,6 +7,10 @@ name = "anchorstructor-techanly-summary"
 version = "0.1.0"
 description = "技术分析汇总：缠论 / 拓扑 / 小波 / SMC（AnchorStructor 子项目）"
 requires-python = ">=3.10"
+dependencies = [
+  "pandas>=1.5", "numpy>=1.23", "matplotlib>=3.6", "mplfinance>=0.12.9b7",
+  "requests>=2.28", "akshare>=1.18", "tushare>=1.4.6", "Pillow>=9.0",
+]
 
 [project.urls]
 "AnchorStructor" = "https://github.com/baizhiwei9/AnchorStructor"
@@ -18,9 +22,15 @@ requires-python = ">=3.10"
 techanly-probe = "misc.engine.tech_probe:main"
 techanly-report = "misc.charts.run:main"
 
+# 2026-12-02：大盘技术拆解做成可安装入口（standalone/market_tech/run.py 优先调它）
+market-tech-daily = "_techanly_cli:main"
+
 # chanlun/ 顶层没有 __init__.py，属于隐式命名空间，必须 namespaces = true，
 # 否则 chanlun.multiscale.chanlun_backtest 打不进包里。
+[tool.setuptools]
+py-modules = ["_techanly_cli"]
+
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["chanlun*", "charts*", "topology*", "smc*", "wavelet*", "misc*"]
+include = ["chanlun*", "charts*", "topology*", "smc*", "wavelet*", "misc*", "strategies*"]
 namespaces = true
