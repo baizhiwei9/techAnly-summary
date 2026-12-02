@@ -30,6 +30,37 @@ def _log(msg):
     print("[topology] %s" % msg, file=sys.stderr, flush=True)
 
 
+def cache_dir(sub=None):
+    """缓存根目录（components / close 面板 / names.json 共用一套口径）。
+
+    取值顺序：TOPO_CACHE_DIR → TOPO_PANEL_DIR → ~/.cache/topo5。
+    2026-12-02：原来 components 走 TOPO_CACHE_DIR、面板和 names 走 TOPO_PANEL_DIR，
+    只设其中一个 env 时两类缓存会落到不同目录，查问题时很容易看错。
+    """
+    d = (os.environ.get("TOPO_CACHE_DIR") or os.environ.get("TOPO_PANEL_DIR")
+         or os.path.expanduser("~/.cache/topo5"))
+    return os.path.join(d, sub) if sub else d
+
+
+def _env_num(name, default):
+    """数值型 env：空/非数字/非正/非有限值一律回默认，绝不向上抛异常。
+
+    2026-12-02 修复：TOPO_COMP_BUDGET 写成 "abc" 时原来在 components() 里直接
+    抛 ValueError → 整张拓扑图崩掉（只有 _close_panel_remote 那边包了 try，
+    两边不对称）。统一走这里：env 写错最多预算用默认值，不影响出图。
+    """
+    raw = os.environ.get(name)
+    try:
+        v = float(raw) if raw not in (None, "") else float(default)
+        if not (0 < v < 1e9):
+            raise ValueError(raw)
+        return v
+    except Exception:
+        if raw not in (None, ""):
+            _log("%s=%r 非法 → 用默认 %ss" % (name, raw, default))
+        return float(default)
+
+
 def bridge():
     """惰性加载取数桥。返回 (module, mode)。
 
@@ -148,7 +179,7 @@ def components(target):
         return _comp_cache_load(target)
     got = _call_with_deadline(
         lambda: _components_remote(target),
-        float(os.environ.get("TOPO_COMP_BUDGET") or 45),
+        _env_num("TOPO_COMP_BUDGET", 45),
         default=[], tag="components(%s)" % (target.name or target.code))
     if got:
         _comp_cache_save(target, got)
@@ -161,7 +192,7 @@ def components(target):
     return got
 
 
-_COMP_CACHE_DIR = os.environ.get("TOPO_CACHE_DIR") or os.path.expanduser("~/.cache/topo5")
+_COMP_CACHE_DIR = cache_dir()
 
 
 def _call_with_deadline(fn, timeout_s, default=None, tag=""):
@@ -291,7 +322,7 @@ def _panel_from_csv_cache(codes, n_days):
     """
     import glob
     import pandas as pd
-    d = os.environ.get("TOPO_PANEL_DIR") or os.path.expanduser("~/.cache/topo5")
+    d = cache_dir()
     fs = sorted(glob.glob(os.path.join(d, "close_*.csv")))
     need = min(n_days + 1, len(fs))
     if need < 20:
@@ -333,7 +364,7 @@ def close_panel(codes, n_days=60):
         return dates, panel
     dates, panel = _call_with_deadline(
         lambda: _close_panel_remote(codes, n_days),
-        float(os.environ.get("TOPO_FETCH_BUDGET") or 120),
+        _env_num("TOPO_FETCH_BUDGET", 120),
         default=(None, None), tag="close_panel(%d 只)" % len(codes or []))
     if dates is not None:
         return dates, panel
@@ -357,10 +388,7 @@ def _close_panel_remote(codes, n_days=60):
     """
     import time as _t
     _t0 = _t.time()
-    try:
-        _budget = float(os.environ.get("TOPO_FETCH_BUDGET") or 120)
-    except Exception:
-        _budget = 120.0
+    _budget = _env_num("TOPO_FETCH_BUDGET", 120)
     if not codes:
         return None, None
     mod, mode = bridge()
