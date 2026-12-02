@@ -1478,52 +1478,86 @@ def main():
         #    设计本意是「超预算就跳过拓扑图、照常推送」→ 必须放进下面的 try 里，
         #    由 except 兜住后继续走推送流程。
         try:
-            # 阈值必须低于外部 cron 的 kill 线（2400s），否则进程先被杀、这段
-            # 「跳过图先推送」永远执行不到（2026-12-01 复核发现）。
-            if _elapsed > 2100:
-                print("[topo5] 已跑 %ds，超总预算 2100s → 跳过拓扑图，直接推送"
-                      % _elapsed, flush=True)
-                raise RuntimeError("skip-topo-deadline")
             _tp = os.path.join(WS, ".cache", "five_topo_%s.png" % _dd)
+            # 出图子进程环境（_tenv 在「跳过出图」分支的降级路径里也要用，必须提前定义）
+            _tenv = dict(_chart_env)
+            _tenv["PYTHONPATH"] = REPO + (os.pathsep + _tenv["PYTHONPATH"] if _tenv.get("PYTHONPATH") else "")
+            # 阈值必须低于外部 cron 的 kill 线（4200s），否则进程先被杀、这段
+            # 「跳过图先推送」永远执行不到（2026-12-01 复核发现）。
+            _skip_topo = _elapsed > 2100
+            if _skip_topo:
+                print("[topo5] 已跑 %ds，超总预算 2100s → 跳过刷新/出图，用存量图兜底后直接推送"
+                      % _elapsed, flush=True)
             # 先增量刷新全市场逐日收盘面板（否则拓扑图会停在上次刷新的日期）
-            try:
-                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-                import five_index_topo as FIT
-                # ⚠️ 2026-11-24：刷新面板必须限时（默认 300s），否则 tushare 代理抽风
-                #   会把整个日报拖到 cron 2400s 超时被杀 → 文字和图全丢。
-                _added = FIT._refresh_panel(60, budget_s=420)
-                print("[topo5] 面板刷新 +%d 个交易日" % _added)
-            except Exception as _e:
-                print("[WARN] 拓扑面板刷新: %s" % str(_e)[:120])
-            if not os.path.exists(_tp):
+            if not _skip_topo:
+                try:
+                    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+                    import five_index_topo as FIT
+                    # ⚠️ 2026-11-24：刷新面板必须限时（默认 300s），否则 tushare 代理抽风
+                    #   会把整个日报拖到 cron 2400s 超时被杀 → 文字和图全丢。
+                    _added = FIT._refresh_panel(60, budget_s=420)
+                    print("[topo5] 面板刷新 +%d 个交易日" % _added)
+                except Exception as _e:
+                    print("[WARN] 拓扑面板刷新: %s" % str(_e)[:120])
+            if (not _skip_topo) and (not os.path.exists(_tp)):
                 # 出图前再查一次预算（面板刷新可能已经吃掉 300s）
                 _el2 = __import__("time").time() - _t_start
                 if _el2 > 2100:
-                    print("[topo5] 已跑 %ds，跳过出图直接推送" % _el2, flush=True)
-                    raise RuntimeError("skip-topo-deadline")
-                _r = _sp.run([sys.executable, os.path.join(REPO, "charts", "five_topo.py"),
-                              "--panel", os.environ.get("TOPO_PANEL_DIR") or os.path.expanduser("~/.cache/topo5"),
-                              "--days", "60", "--out", _tp],
-                             capture_output=True, text=True,
-                             timeout=max(60, min(1500, 2100 - _el2)),
-                             cwd=REPO, env=_chart_env)
-                for _ln in (_r.stdout or "").splitlines()[-3:]:
-                    print("[topo]", _ln)
+                    print("[topo5] 已跑 %ds，跳过出图，用存量图兜底" % _el2, flush=True)
+                else:
+                    # ⚠️ 2026-12-02 修复：必须用 `-m charts.five_topo` 方式调用！
+                    #    `python3 charts/five_topo.py` 会把 sys.path[0] = charts/，
+                    #    里面的 charts/topology.py 遮住真正的 `topology` 包，
+                    #    → import topology.manifold_topo 直接 ModuleNotFoundError，拓扑图整张没了。
+                    _r = _sp.run([sys.executable, "-m", "charts.five_topo",
+                                  "--panel", os.environ.get("TOPO_PANEL_DIR") or os.path.expanduser("~/.cache/topo5"),
+                                  "--days", "60", "--out", _tp],
+                                 capture_output=True, text=True,
+                                 timeout=max(60, min(1500, 2100 - _el2)),
+                                 cwd=REPO, env=_tenv)
+                    for _ln in (_r.stdout or "").splitlines()[-3:]:
+                        print("[topo]", _ln)
+                    if not os.path.exists(_tp):
+                        _err = [x for x in (_r.stderr or "").splitlines() if x.strip()]
+                        print("[topo5] 出图失败 rc=%s %s" % (_r.returncode, (_err[-1] if _err else "")[:200]), flush=True)
             if os.path.exists(_tp):
                 charts.append(("五大宽基 · 拓扑结构总览（四象限＋阵营块图/刻度尺/联动网络（里奇曲率）/相关走势/Betti分组/里奇流）",
                                _tp, "topo"))
                 print("[chart] five-topo", _tp)
             else:
-                # 拓扑失败 → 退回旧的合并图，至少日报有图
+                # ── 降级体系（2026-12-02 大佬要求「数据获取超时要有降级体系」）──
+                #    L2：退回旧的「缠论+拓扑合并图」（charts/five_index.py，仍在仓库里）
+                #    L3：再不行，复用最近一张已有的 five_topo_*.png，
+                #        标题写清「降级 · 数据截至 X」（宁可给一张明确标注的旧图，也不静默缺图）
                 _old = os.path.join(WS, ".cache", "five_index_topo_%s.png" % _dd)
                 if not os.path.exists(_old):
-                    _sp.run([sys.executable, os.path.join(WS, "bin", "five_index_topo.py"),
-                             "--days", "60", "--out", _old],
-                            capture_output=True, text=True, timeout=300,
-                            env=_chart_env)
+                    try:
+                        _r2 = _sp.run([sys.executable, "-m", "charts.five_index",
+                                       "--panel", os.environ.get("TOPO_PANEL_DIR") or os.path.expanduser("~/.cache/topo5"),
+                                       "--days", "60", "--out", _old],
+                                      capture_output=True, text=True, timeout=600,
+                                      cwd=REPO, env=_tenv)
+                        if not os.path.exists(_old):
+                            _e2 = [x for x in (_r2.stderr or "").splitlines() if x.strip()]
+                            print("[topo5] 合并图兜底也失败 rc=%s %s"
+                                  % (_r2.returncode, (_e2[-1] if _e2 else "")[:160]), flush=True)
+                    except Exception as _e3:
+                        print("[topo5] 合并图兜底异常: %s" % str(_e3)[:120], flush=True)
                 if os.path.exists(_old):
                     charts.append(("五大宽基 · 缠论+拓扑合并（拓扑图生成失败，退回旧图）", _old, "topo"))
                     print("[chart] five-topo-fallback", _old)
+                    print("[topo5] DEGRADED 用合并图兜底", flush=True)
+                else:
+                    _hist = sorted(glob.glob(os.path.join(WS, ".cache", "five_topo_*.png")))
+                    _hist = [p for p in _hist if not os.path.basename(p).startswith("five_topo_%s" % _dd)]
+                    if _hist:
+                        _hp = _hist[-1]
+                        _hd = os.path.basename(_hp)[len("five_topo_"):-4]
+                        _hd = "%s-%s-%s" % (_hd[:4], _hd[4:6], _hd[6:8]) if len(_hd) == 8 else _hd
+                        charts.append(("五大宽基 · 拓扑结构总览（降级：今日取数超时，图为 %s 存量图）" % _hd,
+                                       _hp, "topo"))
+                        print("[chart] five-topo-stale", _hp)
+                        print("[topo5] DEGRADED 用 %s 存量图兜底" % _hd, flush=True)
         except Exception as e:
             print("[WARN] 拓扑结构图:", str(e)[:150])
         # 股债比值 R 图（2026-11-04 新增）

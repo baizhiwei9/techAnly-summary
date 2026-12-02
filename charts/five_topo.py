@@ -42,6 +42,30 @@ import os
 import sys
 from datetime import datetime
 
+# ⚠️ 2026-12-02 修复（今天日报缺拓扑图的直接原因）：
+#    以脚本方式 `python3 charts/five_topo.py` 运行时 sys.path[0] 是 charts/ 目录，
+#    而 charts/topology.py（SPD 流形画图，`charts.topology`）会把顶层真正的
+#    `topology` 包遮住 → `import topology.manifold_topo` 报
+#    "ModuleNotFoundError: 'topology' is not a package"，整张图出不来。
+#    → 把 charts/ 从 sys.path 摘掉、把仓库根插到最前面，
+#      保证 `import topology` 命中真包，`from charts.common import *` 也不受 cwd 影响。
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+for _p in list(sys.path):
+    try:
+        _ap = os.path.abspath(_p or ".")
+    except Exception:
+        continue
+    if _ap == _HERE:
+        sys.path.remove(_p)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+# 出图进程不需要跟死连接共存：给所有阻塞 socket 加 20s 上限，
+# 远端抽风时快速失败，由 data_loader 的本地缓存降级接手（2026-12-02）。
+import socket as _socket
+_socket.setdefaulttimeout(20)
+
 from charts.common import *  # noqa: F401,F403
 
 if not os.environ.get("DATA_HUB_PATH"):
@@ -67,6 +91,7 @@ import networkx as nx
 import topology.manifold_topo as MT
 from topology import data_loader as DL
 from topology import targets as TT
+from topology.data_loader import _call_with_deadline
 
 # 默认标的：晚上任务传五大宽基（本程序对任意 指数/行业/概念/板块 通用）
 DEFAULT_TARGETS = ["沪深300", "中证500", "中证1000", "创业板指", "科创50"]
@@ -784,23 +809,58 @@ def _tear_state(sync: float, gap: float, sync_pct: float, gap_pct: float):
     return "过渡", "#2e9cc8"
 
 def _names(codes, tries=3):
-    """股票简称映射：全进程缓存 + 3 次重试（tushare 偶发超时，缺名会退化成代码）。"""
+    """股票简称映射：磁盘缓存 + 进程缓存 + 有限重试（取不到就退化成代码）。
+
+    2026-12-02 降级：简称只是图上标注，不能因为它把出图拖死。
+      · 成功拿到就写 ~/.cache/topo5/names.json，下次直接可用
+      · 每次远端查询限时 15s（daemon 线程超时），超时就放弃
+      · TOPO_OFFLINE=1 时完全不联网，只用缓存
+    """
+    _names_cache_load()
     miss = [c for c in codes if c not in _NAMES_CACHE]
+    if os.environ.get("TOPO_OFFLINE"):
+        return {c: _NAMES_CACHE.get(c, c) for c in codes}
     for k in range(tries):
         if not miss:
             break
-        try:
-            got = MT.stock_names(miss) or {}
-        except Exception:
-            got = {}
-        for c, v in got.items():
+        got = _call_with_deadline(lambda: MT.stock_names(miss) or {},
+                                  15, default={}, tag="stock_names(%d)" % len(miss))
+        for c, v in (got or {}).items():
             if v and v != c:
                 _NAMES_CACHE[c] = v
         miss = [c for c in codes if c not in _NAMES_CACHE]
         if miss:
             print("[five-topo][names] 第%d次取简称后仍缺 %d 个，重试" % (k + 1, len(miss)),
                   flush=True)
+    _names_cache_save()
     return {c: _NAMES_CACHE.get(c, c) for c in codes}
+
+
+def _names_cache_path():
+    d = os.environ.get("TOPO_PANEL_DIR") or os.path.expanduser("~/.cache/topo5")
+    return os.path.join(d, "names.json")
+
+
+def _names_cache_load():
+    if _NAMES_CACHE:
+        return
+    try:
+        import json
+        with open(_names_cache_path(), encoding="utf-8") as f:
+            _NAMES_CACHE.update(json.load(f) or {})
+    except Exception:
+        pass
+
+
+def _names_cache_save():
+    try:
+        import json
+        p = _names_cache_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(_NAMES_CACHE, f, ensure_ascii=False)
+    except Exception:
+        pass
 
 def _audit_layout(fig):
     """版面自检：文字是否溢出所在坐标区、行首标题是否压到图。打印警告，不抛异常。"""
@@ -841,6 +901,7 @@ def build(out=None, panel_dir=None, days=60, targets=None):
     rows = []
     skipped = []
     tg = []                      # (name, sync_gap_seq) 供跨标的池化分位
+    _ends = []                   # 各标的数据截止日（YYYYMMDD）
     for t in targets or []:
         if t.kind in ("stock", "unknown"):
             skipped.append((t.raw, "无法识别 / 个股无成分股"))
@@ -854,6 +915,8 @@ def build(out=None, panel_dir=None, days=60, targets=None):
         close_long = None
         if panel_dir:
             dates, close = panel_from_csv_dir(panel_dir, hits, days + 1)
+            if dates:
+                _ends.append(str(dates[-1]))
         else:
             # 撕裂/聚集判别需要更长历史做分位：取 ~250 天；原图仍只画最后 days 天
             dates, close_long = DL.close_panel(hits, max(days, 250))
@@ -861,6 +924,8 @@ def build(out=None, panel_dir=None, days=60, targets=None):
                 skipped.append((name, "成分股日线面板取数失败"))
                 continue
             close = close_long.tail(days + 1)
+            if len(close_long.index):
+                _ends.append(str(close_long.index[-1]))
         T = topo_calc(close, index_code, days)
         T["names"] = _names(T["codes"])
         if close_long is not None and len(close_long) >= 40:
@@ -918,8 +983,16 @@ def build(out=None, panel_dir=None, days=60, targets=None):
                                        hspace=0.13, wspace=0.16)
         draw_row(fig, sub, name, T)
 
+    # 数据截止日（降级时一眼能看出「图是旧数据」，不再静默拿过期面板冒充当天）
+    _data_note = ""
+    _de = sorted(set(_ends))
+    if _de:
+        _data_note = ("　｜　数据截至 %s" % _de[-1]) if len(_de) == 1 else \
+                     ("　｜　数据截至 %s~%s" % (_de[0], _de[-1]))
+
     fig.text(0.020, 1 - 0.30 / fig_h,
-             "拓扑结构总览 · 结构状态（撕裂 ↔ 聚合）× 动量　｜　时间窗口 %d 个交易日" % days,
+             "拓扑结构总览 · 结构状态（撕裂 ↔ 聚合）× 动量　｜　时间窗口 %d 个交易日%s"
+             % (days, _data_note),
              fontsize=FS["fig_title"], color=NAVY, weight="bold", va="top")
     fig.text(0.020, 1 - 0.86 / fig_h,
              "先看顶上四象限定「机会还是风险」，再逐行看「结构到底撕裂到什么程度」："
@@ -959,4 +1032,22 @@ def main():
     build(a.out, a.panel or None, a.days, targets)
 
 if __name__ == "__main__":
-    main()
+    # ⚠️ 2026-12-02：data_hub 取数会留下非 daemon 线程（登录/连接池），主逻辑跑完后
+    #   解释器可能卡在退出阶段不返回（实测拿超时兜底后又拖了 80s）。
+    #   图已保存完毕 → 刷完缓冲直接 os._exit，不陪库里的线程耗时间。
+    import traceback as _tb
+    _rc = 0
+    try:
+        main()
+    except SystemExit as _e:
+        _rc = _e.code or 0
+    except Exception:
+        _tb.print_exc()
+        _rc = 1
+    finally:
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:
+            pass
+    os._exit(_rc if isinstance(_rc, int) else 0)
