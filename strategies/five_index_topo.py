@@ -38,7 +38,10 @@ from datetime import datetime
 
 WS = os.environ.get("OPENCLAW_WORKSPACE") or (__import__("ocsecrets").workspace())
 REPO = os.environ.get("TECHANLY_DIR") or os.path.expanduser("~/techAnly-summary")
-PANEL_DIR = os.environ.get("TOPO_PANEL_DIR") or os.path.expanduser("~/.cache/topo5")
+# 写侧口径必须与读侧 topology/data_loader.cache_dir() 一致（TOPO_CACHE_DIR 优先），
+# 否则只设 TOPO_CACHE_DIR 时新刷的面板会写进 ~/.cache/topo5、读侧却看不到。
+PANEL_DIR = (os.environ.get("TOPO_CACHE_DIR") or os.environ.get("TOPO_PANEL_DIR")
+             or os.path.expanduser("~/.cache/topo5"))
 OUT_DIR = os.path.join(WS, ".cache")
 
 
