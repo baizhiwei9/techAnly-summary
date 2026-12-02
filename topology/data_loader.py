@@ -42,6 +42,21 @@ def cache_dir(sub=None):
     return os.path.join(d, sub) if sub else d
 
 
+def _panel_dirs():
+    """面板 CSV 的读取目录（按优先级，去重）。
+
+    2026-12-02 后续：口径统一后**写**只在 cache_dir()，但历史部署可能把
+    close_*.csv 留在旧的 TOPO_PANEL_DIR 下（两个 env 同时设且指向不同目录时）。
+    保留一个只读回退，避免升级当天面板层直接失效 —— 远端取数一旦超时，
+    面板层是 L2/L3 唯一的本地兜底。
+    """
+    dirs = [cache_dir()]
+    legacy = (os.environ.get("TOPO_PANEL_DIR") or "").strip()
+    if legacy and legacy != dirs[0]:
+        dirs.append(legacy)
+    return dirs
+
+
 def _env_num(name, default):
     """数值型 env：空/非数字/非正/非有限值一律回默认，绝不向上抛异常。
 
@@ -322,8 +337,13 @@ def _panel_from_csv_cache(codes, n_days):
     """
     import glob
     import pandas as pd
-    d = cache_dir()
-    fs = sorted(glob.glob(os.path.join(d, "close_*.csv")))
+    # 2026-12-02 后续：写入只在 cache_dir()，读取按 _panel_dirs() 兼容
+    #   旧 TOPO_PANEL_DIR 下的历史 close_*.csv（同名以 cache_dir 为准）。
+    seen = {}
+    for d in _panel_dirs():
+        for f in sorted(glob.glob(os.path.join(d, "close_*.csv"))):
+            seen.setdefault(os.path.basename(f), f)
+    fs = [seen[k] for k in sorted(seen)]
     need = min(n_days + 1, len(fs))
     if need < 20:
         return None, None

@@ -1499,10 +1499,15 @@ def main():
                     print("[topo5] 面板刷新 +%d 个交易日" % _added)
                 except Exception as _e:
                     print("[WARN] 拓扑面板刷新: %s" % str(_e)[:120])
-            # 面板/缓存目录口径统一（2026-12-02）：TOPO_CACHE_DIR → TOPO_PANEL_DIR → ~/.cache/topo5，
-            # 与 topology/data_loader.cache_dir() 一致，避免两个 env 各指一个目录。
-            _panel_dir = (os.environ.get("TOPO_CACHE_DIR") or os.environ.get("TOPO_PANEL_DIR")
-                          or os.path.expanduser("~/.cache/topo5"))
+            # 面板/缓存目录口径统一（2026-12-02）：直接向 data_loader 要，
+            # 不在这里再抄一遍 env 顺序（两处写法以后加 env 必漏一处）。
+            try:
+                from topology.data_loader import cache_dir as _topo_cache_dir
+                _panel_dir = _topo_cache_dir()
+            except Exception:  # 拓扑库不可用时退回原口径，不让出图整体失败
+                _panel_dir = (os.environ.get("TOPO_CACHE_DIR")
+                              or os.environ.get("TOPO_PANEL_DIR")
+                              or os.path.expanduser("~/.cache/topo5"))
             if (not _skip_topo) and (not os.path.exists(_tp)):
                 # 出图前再查一次预算（面板刷新可能已经吃掉 300s）
                 _el2 = __import__("time").time() - _t_start
@@ -1538,8 +1543,12 @@ def main():
                 #   原来这里无条件 timeout=600，等于「跳过出图先推送」实际变成「先跑 600s 再推送」，
                 #   和 cron kill 线抢时间；超预算直接落到 L3 存量图。
                 _el3 = __import__("time").time() - _t_start
-                if (_skip_topo or _el3 > 2100) and not os.path.exists(_old):
-                    print("[topo5] 已跑 %ds，超总预算 → 跳过 L2 合并图，直接用存量图" % _el3, flush=True)
+                if _skip_topo or _el3 > 2100:
+                    # 超预算分支：不管今日合并图是否存在都留一行日志，
+                    # 否则排查时分不清「跳过了」和「根本没走到」。
+                    print("[topo5] 已跑 %ds，超总预算 → 跳过 L2 合并图，%s"
+                          % (_el3, "复用今日已生成的合并图" if os.path.exists(_old) else "走存量图兜底"),
+                          flush=True)
                 elif not os.path.exists(_old):
                     try:
                         _r2 = _sp.run([sys.executable, "-m", "charts.five_index",
@@ -1569,6 +1578,11 @@ def main():
                                        _hp, "topo"))
                         print("[chart] five-topo-stale", _hp)
                         print("[topo5] DEGRADED 用 %s 存量图兜底" % _hd, flush=True)
+                    else:
+                        # 全新机器 / 清过缓存时可能既无今日合并图、也无历史存量图。
+                        # 这条日志是「本次确实没有拓扑图」的唯一凭据，不要静默。
+                        print("[topo5] DEGRADED 降级链已尽：今日无合并图、无历史存量图，本次不出拓扑图",
+                              flush=True)
         except Exception as e:
             print("[WARN] 拓扑结构图:", str(e)[:150])
         # 股债比值 R 图（2026-11-04 新增）
