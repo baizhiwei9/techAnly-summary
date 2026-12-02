@@ -40,3 +40,16 @@ def test_cache_dir_order(monkeypatch):
 
     monkeypatch.delenv("TOPO_PANEL_DIR")
     assert DL.cache_dir().endswith(os.path.join(".cache", "topo5"))
+
+
+def test_panel_dirs_legacy_fallback(monkeypatch):
+    """两个 env 同时设且不同目录时，读面板要能回退到旧的 TOPO_PANEL_DIR。"""
+    monkeypatch.setenv("TOPO_CACHE_DIR", "/tmp/cache")
+    monkeypatch.setenv("TOPO_PANEL_DIR", "/tmp/panel")
+    assert DL._panel_dirs() == ["/tmp/cache", "/tmp/panel"]
+
+    monkeypatch.setenv("TOPO_PANEL_DIR", "/tmp/cache")
+    assert DL._panel_dirs() == ["/tmp/cache"]
+
+    monkeypatch.delenv("TOPO_PANEL_DIR")
+    assert DL._panel_dirs() == ["/tmp/cache"]
