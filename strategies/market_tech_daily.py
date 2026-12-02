@@ -1499,6 +1499,10 @@ def main():
                     print("[topo5] 面板刷新 +%d 个交易日" % _added)
                 except Exception as _e:
                     print("[WARN] 拓扑面板刷新: %s" % str(_e)[:120])
+            # 面板/缓存目录口径统一（2026-12-02）：TOPO_CACHE_DIR → TOPO_PANEL_DIR → ~/.cache/topo5，
+            # 与 topology/data_loader.cache_dir() 一致，避免两个 env 各指一个目录。
+            _panel_dir = (os.environ.get("TOPO_CACHE_DIR") or os.environ.get("TOPO_PANEL_DIR")
+                          or os.path.expanduser("~/.cache/topo5"))
             if (not _skip_topo) and (not os.path.exists(_tp)):
                 # 出图前再查一次预算（面板刷新可能已经吃掉 300s）
                 _el2 = __import__("time").time() - _t_start
@@ -1510,7 +1514,7 @@ def main():
                     #    里面的 charts/topology.py 遮住真正的 `topology` 包，
                     #    → import topology.manifold_topo 直接 ModuleNotFoundError，拓扑图整张没了。
                     _r = _sp.run([sys.executable, "-m", "charts.five_topo",
-                                  "--panel", os.environ.get("TOPO_PANEL_DIR") or os.path.expanduser("~/.cache/topo5"),
+                                  "--panel", _panel_dir,
                                   "--days", "60", "--out", _tp],
                                  capture_output=True, text=True,
                                  timeout=max(60, min(1500, 2100 - _el2)),
@@ -1530,12 +1534,19 @@ def main():
                 #    L3：再不行，复用最近一张已有的 five_topo_*.png，
                 #        标题写清「降级 · 数据截至 X」（宁可给一张明确标注的旧图，也不静默缺图）
                 _old = os.path.join(WS, ".cache", "five_index_topo_%s.png" % _dd)
-                if not os.path.exists(_old):
+                # 2026-12-02 优化：总预算已超（_skip_topo 或已跑 >2100s）就不再起 L2 子进程。
+                #   原来这里无条件 timeout=600，等于「跳过出图先推送」实际变成「先跑 600s 再推送」，
+                #   和 cron kill 线抢时间；超预算直接落到 L3 存量图。
+                _el3 = __import__("time").time() - _t_start
+                if (_skip_topo or _el3 > 2100) and not os.path.exists(_old):
+                    print("[topo5] 已跑 %ds，超总预算 → 跳过 L2 合并图，直接用存量图" % _el3, flush=True)
+                elif not os.path.exists(_old):
                     try:
                         _r2 = _sp.run([sys.executable, "-m", "charts.five_index",
-                                       "--panel", os.environ.get("TOPO_PANEL_DIR") or os.path.expanduser("~/.cache/topo5"),
+                                       "--panel", _panel_dir,
                                        "--days", "60", "--out", _old],
-                                      capture_output=True, text=True, timeout=600,
+                                      capture_output=True, text=True,
+                                      timeout=max(60, min(600, 2100 - _el3)),
                                       cwd=REPO, env=_tenv)
                         if not os.path.exists(_old):
                             _e2 = [x for x in (_r2.stderr or "").splitlines() if x.strip()]
@@ -1554,7 +1565,7 @@ def main():
                         _hp = _hist[-1]
                         _hd = os.path.basename(_hp)[len("five_topo_"):-4]
                         _hd = "%s-%s-%s" % (_hd[:4], _hd[4:6], _hd[6:8]) if len(_hd) == 8 else _hd
-                        charts.append(("五大宽基 · 拓扑结构总览（降级：今日取数超时，图为 %s 存量图）" % _hd,
+                        charts.append(("五大宽基 · 拓扑结构总览（降级：今日出图失败，图为 %s 存量图）" % _hd,
                                        _hp, "topo"))
                         print("[chart] five-topo-stale", _hp)
                         print("[topo5] DEGRADED 用 %s 存量图兜底" % _hd, flush=True)

@@ -837,8 +837,9 @@ def _names(codes, tries=3):
 
 
 def _names_cache_path():
-    d = os.environ.get("TOPO_PANEL_DIR") or os.path.expanduser("~/.cache/topo5")
-    return os.path.join(d, "names.json")
+    # 2026-12-02：缓存目录与 data_loader 统一口径
+    #   （TOPO_CACHE_DIR → TOPO_PANEL_DIR → ~/.cache/topo5，见 DL.cache_dir）
+    return DL.cache_dir("names.json")
 
 
 def _names_cache_load():
