@@ -6,6 +6,21 @@
 > 历史条目**一条不丢**：techAnly 原有 30 条 + 从备份补回 3 条 = 共 **33 条**。
 > 仅当「时间 + 正文完全相同」且两边各存一份时才算重复（那是同一条记录）。
 
+## 2026-12-02（后续·3）
+
+### fix(topo): 缓存目录 env 归一化 + `_panel_dirs()` 按归一化路径去重
+
+承接 #47 / #48 复核的最后一处收尾（写入/读取口径已由 #48 对齐，本次只处理路径写法）：
+
+| 文件 | 改动 |
+|---|---|
+| `topology/data_loader.py` | ① `cache_dir()` 对 env 值做 `expanduser + normpath`：`~/x`、尾斜杠、`a/../b` 统一成同一形态；② `_panel_dirs()` 去重改按归一化后的路径比较，`~/panel` 与 `/home/x/panel`、`/tmp/cache/` 与 `/tmp/cache` 不再被当成两个目录 |
+| `tests/test_topo_degrade.py` | 新增 `test_cache_dir_normalizes_env`、`test_panel_dirs_dedupes_equivalent_paths` |
+
+**为什么**：#47 统一了读写口径，但去重仍是字符串比较；部署侧把 `TOPO_PANEL_DIR` 写成 `~/xxx` 或带尾斜杠时，`_panel_dirs()` 会多列一个逻辑上相同的目录。单看无害（多 glob 一次），但排查缓存问题时「明明指向同一目录却列两条」会误导。#48 之前遗留的写侧问题已随 #48 修复，本 PR 不再重复改。
+
+**不影响**：默认（两个 env 都不设）仍落 `~/.cache/topo5`；env 优先级、三级降级顺序、2100s 阈值、`--panel` 语义均未变。
+
 ## 2026-12-02（后续）
 
 ### fix(topo): 降级链不再静默缺图 + 面板目录兼容旧 `TOPO_PANEL_DIR`

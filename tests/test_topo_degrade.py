@@ -82,3 +82,28 @@ def test_writer_panel_dir_matches_cache_dir(monkeypatch, tmp_path):
         assert got == want, env
         assert got == DL.cache_dir(), env
 
+
+
+def test_cache_dir_normalizes_env(monkeypatch):
+    """env 写尾斜杠 / `./` / `~` 时要归一化，读写口径才一致。"""
+    monkeypatch.delenv("TOPO_PANEL_DIR", raising=False)
+
+    monkeypatch.setenv("TOPO_CACHE_DIR", "/tmp/cache/")
+    assert DL.cache_dir() == "/tmp/cache"
+
+    monkeypatch.setenv("TOPO_CACHE_DIR", "/tmp/./cache")
+    assert DL.cache_dir() == "/tmp/cache"
+
+    monkeypatch.setenv("TOPO_CACHE_DIR", "~/topo_test")
+    assert DL.cache_dir() == os.path.expanduser("~/topo_test")
+
+
+def test_panel_dirs_dedupes_equivalent_paths(monkeypatch):
+    """两个 env 指向同一目录的不同写法时，只保留一份（否则重复 glob）。"""
+    monkeypatch.setenv("TOPO_CACHE_DIR", "/tmp/cache")
+
+    monkeypatch.setenv("TOPO_PANEL_DIR", "/tmp/cache/")
+    assert DL._panel_dirs() == ["/tmp/cache"]
+
+    monkeypatch.setenv("TOPO_PANEL_DIR", "/tmp/./cache")
+    assert DL._panel_dirs() == ["/tmp/cache"]

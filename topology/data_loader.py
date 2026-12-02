@@ -39,6 +39,9 @@ def cache_dir(sub=None):
     """
     d = (os.environ.get("TOPO_CACHE_DIR") or os.environ.get("TOPO_PANEL_DIR")
          or os.path.expanduser("~/.cache/topo5"))
+    # 2026-12-02 后续：env 里可能写 `~/xxx`、带尾斜杠或 `a/../b`，统一归一化，
+    # 否则读写两侧字符串比较会被判成两个目录（_panel_dirs 去重失效）。
+    d = os.path.normpath(os.path.expanduser(str(d).strip()))
     return os.path.join(d, sub) if sub else d
 
 
@@ -49,11 +52,18 @@ def _panel_dirs():
     close_*.csv 留在旧的 TOPO_PANEL_DIR 下（两个 env 同时设且指向不同目录时）。
     保留一个只读回退，避免升级当天面板层直接失效 —— 远端取数一旦超时，
     面板层是 L2/L3 唯一的本地兜底。
+
+    去重按归一化后的绝对形态比较（expanduser + normpath），`~/panel` 与
+    `/home/x/panel` 视为同一个目录。
     """
-    dirs = [cache_dir()]
+    dirs = []
     legacy = (os.environ.get("TOPO_PANEL_DIR") or "").strip()
-    if legacy and legacy != dirs[0]:
-        dirs.append(legacy)
+    for cand in (cache_dir(), legacy):
+        if not cand:
+            continue
+        p = os.path.normpath(os.path.expanduser(cand))
+        if p not in dirs:
+            dirs.append(p)
     return dirs
 
 
