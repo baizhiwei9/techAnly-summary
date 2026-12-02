@@ -137,7 +137,89 @@ def _df_to_pairs(df):
 
 # ───────────────────────── 成分股 ─────────────────────────
 def components(target):
-    """按 Target 取成分股 ts_code 列表；失败 []"""
+    """按 Target 取成分股 ts_code 列表；失败 []
+
+    降级体系（2 层）：
+      L1 远端（DataHub / tushare） → 成功则写本地缓存
+      L2 本地缓存（~/.cache/topo5/components_*.json） → 远端超时/失败时兜底，
+         保证拓扑图还能用上次的成分股名单出（名单变化极慢，隔天用不会错）。
+    """
+    if os.environ.get("TOPO_OFFLINE"):
+        return _comp_cache_load(target)
+    got = _call_with_deadline(
+        lambda: _components_remote(target),
+        float(os.environ.get("TOPO_COMP_BUDGET") or 45),
+        default=[], tag="components(%s)" % (target.name or target.code))
+    if got:
+        _comp_cache_save(target, got)
+        return got
+    cached = _comp_cache_load(target)
+    if cached:
+        _log("components(%s) 远端失败 → 降级用本地缓存（%d 只）"
+             % (target.name or target.code, len(cached)))
+        return cached
+    return got
+
+
+_COMP_CACHE_DIR = os.environ.get("TOPO_CACHE_DIR") or os.path.expanduser("~/.cache/topo5")
+
+
+def _call_with_deadline(fn, timeout_s, default=None, tag=""):
+    """给一个可能长时间阻塞的调用加硬超时（**用 daemon 线程**，不能用 signal）。
+
+    为什么不用 signal.alarm：data_hub 内部 `except Exception` + 重试会把
+    signal 抛的异常吞掉再重试，闹钟形同虚设（2026-12-02 实测仍挂 >2 分钟）。
+    → 丢到 daemon 线程里跑，超时就放弃等它（线程不阻塞进程退出），
+      上层拿 default 走本地缓存降级。
+    """
+    import threading
+
+    box = {}
+
+    def _run():
+        try:
+            box["v"] = fn()
+        except Exception as e:                             # noqa: BLE001
+            box["e"] = e
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    t.join(max(1.0, float(timeout_s)))
+    if t.is_alive():
+        _log("%s 超过 %.0fs → 放弃等待，走降级" % (tag or "call", timeout_s))
+        return default
+    if "e" in box:
+        _log("%s 失败: %s" % (tag or "call", str(box["e"])[:100]))
+        return default
+    return box.get("v", default)
+
+
+def _comp_cache_path(target):
+    key = ("%s_%s" % (target.kind, target.code or target.name or "")).replace("/", "_")
+    return os.path.join(_COMP_CACHE_DIR, "components_%s.json" % key)
+
+
+def _comp_cache_save(target, codes):
+    try:
+        import json
+        os.makedirs(_COMP_CACHE_DIR, exist_ok=True)
+        with open(_comp_cache_path(target), "w", encoding="utf-8") as f:
+            json.dump({"codes": list(codes)}, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _comp_cache_load(target):
+    try:
+        import json
+        with open(_comp_cache_path(target), encoding="utf-8") as f:
+            return [str(x) for x in (json.load(f).get("codes") or [])]
+    except Exception:
+        return []
+
+
+def _components_remote(target):
+    """原 components 实现：全部从远端取（失败返回 []）"""
     mod, mode = bridge()
     if mod is None:
         return []
@@ -201,12 +283,84 @@ def _norm_code(ts_code):
     return s
 
 
+def _panel_from_csv_cache(codes, n_days):
+    """降级层：用本地逐日全市场收盘缓存（~/.cache/topo5/close_*.csv）拼面板。
+
+    远端取数全部超时时用（2026-12-02 tushare 代理连续 Read timeout 事故）：
+    面板能拼多少算多少，只要足够算相关矩阵就能出图，图头会标「数据截至 X」。
+    """
+    import glob
+    import pandas as pd
+    d = os.environ.get("TOPO_PANEL_DIR") or os.path.expanduser("~/.cache/topo5")
+    fs = sorted(glob.glob(os.path.join(d, "close_*.csv")))
+    need = min(n_days + 1, len(fs))
+    if need < 20:
+        return None, None
+    fs = fs[-need:]
+    want = set(str(c) for c in codes)
+    frames = []
+    for f in fs:
+        try:
+            df = pd.read_csv(f, usecols=["ts_code", "close"])
+        except Exception:
+            continue
+        df = df[df["ts_code"].isin(want)]
+        if df.empty:
+            continue
+        s = df.set_index("ts_code")["close"]
+        s.name = os.path.basename(f)[6:14]
+        frames.append(s)
+    if not frames:
+        return None, None
+    panel = pd.concat(frames, axis=1).T
+    panel = panel.dropna(axis=1, how="any")
+    if len(panel) < 20 or panel.shape[1] < 5:
+        return None, None
+    return [str(x) for x in panel.index], panel.sort_index()
+
+
 def close_panel(codes, n_days=60):
+    """成分股收盘面板 → (dates, close)；带降级体系。
+
+    L1 远端（DataHub 批量 → 逐只）
+    L2 本地逐日 CSV 缓存（~/.cache/topo5/close_*.csv，允许数据略旧，图头会标截止日）
+    都失败才返回 (None, None)。
+    """
+    if os.environ.get("TOPO_OFFLINE"):
+        dates, panel = _panel_from_csv_cache(codes, n_days)
+        if dates is not None:
+            _log("TOPO_OFFLINE → 直接本地缓存（%s）" % dates[-1])
+        return dates, panel
+    dates, panel = _call_with_deadline(
+        lambda: _close_panel_remote(codes, n_days),
+        float(os.environ.get("TOPO_FETCH_BUDGET") or 120),
+        default=(None, None), tag="close_panel(%d 只)" % len(codes or []))
+    if dates is not None:
+        return dates, panel
+    dates, panel = _panel_from_csv_cache(codes, n_days)
+    if dates is not None:
+        _log("close_panel 远端失败 → 降级用本地面板缓存（%s，%d 行）"
+             % (dates[-1], len(dates)))
+        return dates, panel
+    return None, None
+
+
+def _close_panel_remote(codes, n_days=60):
     """成分股收盘面板 → (dates: list[str] 长度 n_days+1, close: DataFrame n_days+1 行 × 成分列)
 
     取最近 n_days+1 个有数据的交易日。优先 data_hub 的批量接口，回退逐只取数。
     失败返回 (None, None)。
+
+    ⚠️ 2026-12-02：加总预算（默认 120s，env TOPO_FETCH_BUDGET 可覆盖）。
+    远端全超时时，逐只取数会 50 只 × 15s 拖死整个出图 → 超预算就停手，
+    交给 _panel_from_csv_cache 用本地缓存降级。
     """
+    import time as _t
+    _t0 = _t.time()
+    try:
+        _budget = float(os.environ.get("TOPO_FETCH_BUDGET") or 120)
+    except Exception:
+        _budget = 120.0
     if not codes:
         return None, None
     mod, mode = bridge()
@@ -243,6 +397,10 @@ def close_panel(codes, n_days=60):
     # 2) 逐只取数（慢但通用）
     rows = {}
     for c in codes:
+        if _t.time() - _t0 > _budget:
+            _log("close_panel 远端取数超预算 %.0fs → 停手，交给本地缓存降级"
+                 % (_t.time() - _t0))
+            return None, None
         try:
             if mode == "bridge":
                 df = mod.stock_daily(_norm_code(c), start=start8, end=end8)

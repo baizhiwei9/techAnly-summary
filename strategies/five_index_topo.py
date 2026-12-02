@@ -55,7 +55,8 @@ def _refresh_panel(n_days: int, budget_s: int = 300) -> int:
         import socket
         _o = socket.getaddrinfo
         socket.getaddrinfo = lambda *a, **k: [r for r in _o(*a, **k) if r[0] == socket.AF_INET]
-        socket.setdefaulttimeout(25)   # 兜底：任何阻塞 socket 25s 必返回
+        # 兜底：任何阻塞 socket 15s 必返回（原来 25s，代理抽风时 2 个交易日就能吃掉 2 分钟）
+        socket.setdefaulttimeout(15)
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from tushare_init import get_pro
         import pandas as pd  # noqa: F401
@@ -64,11 +65,22 @@ def _refresh_panel(n_days: int, budget_s: int = 300) -> int:
         return 0
 
     os.makedirs(PANEL_DIR, exist_ok=True)
-    pro = get_pro()
-    end = datetime.now().strftime("%Y%m%d")
-    start = (datetime.now().replace(year=datetime.now().year - 1)).strftime("%Y%m%d")
-    cal = pro.trade_cal(exchange="SSE", start_date=start, end_date=end)
-    days = sorted(cal[cal["is_open"] == 1]["cal_date"].tolist())[-(n_days + 5):]
+    # ⚠️ 降级：get_pro() / trade_cal() 本身也会超时（2026-12-02 事故，代理整段不可达）。
+    #    它们必须包在 try 里并受总预算约束，不然刷新的前两步就能把日报拖死。
+    try:
+        pro = get_pro()
+        end = datetime.now().strftime("%Y%m%d")
+        start = (datetime.now().replace(year=datetime.now().year - 1)).strftime("%Y%m%d")
+        cal = pro.trade_cal(exchange="SSE", start_date=start, end_date=end)
+        days = sorted(cal[cal["is_open"] == 1]["cal_date"].tolist())[-(n_days + 5):]
+    except Exception as e:
+        print("[topo5] 交易日历/取数通道不可用（%s）→ 按降级：不刷新，用现有面板出图"
+              % str(e)[:120], flush=True)
+        return 0
+    if _t.time() - _t0 > budget_s:
+        print("[topo5] 初始化已用 %ds，超预算 %ds → 停止刷新，用现有面板出图"
+              % (_t.time() - _t0, budget_s), flush=True)
+        return 0
     added = 0
     for d in days:
         f = os.path.join(PANEL_DIR, "close_%s.csv" % d)
