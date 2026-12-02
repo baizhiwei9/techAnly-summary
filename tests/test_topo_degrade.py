@@ -53,3 +53,32 @@ def test_panel_dirs_legacy_fallback(monkeypatch):
 
     monkeypatch.delenv("TOPO_PANEL_DIR")
     assert DL._panel_dirs() == ["/tmp/cache"]
+
+
+def _load_writer_panel_dir(monkeypatch, tmp_path, env):
+    """按给定 env 重新导入写侧模块，取它算出的 PANEL_DIR。"""
+    for k in ("TOPO_CACHE_DIR", "TOPO_PANEL_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    # 导入时会读 OPENCLAW_WORKSPACE，缺省再 import ocsecrets（CI 里没有）；
+    # 给个临时目录短路掉即可，不影响 PANEL_DIR。
+    monkeypatch.setenv("OPENCLAW_WORKSPACE", str(tmp_path))
+    import importlib
+    sys.modules.pop("strategies.five_index_topo", None)
+    return importlib.import_module("strategies.five_index_topo").PANEL_DIR
+
+
+def test_writer_panel_dir_matches_cache_dir(monkeypatch, tmp_path):
+    """写侧（five_index_topo 刷新面板）必须和读侧（DL.cache_dir）同一口径。"""
+    default = os.path.expanduser("~/.cache/topo5")
+    for env, want in [
+        ({}, default),
+        ({"TOPO_PANEL_DIR": "/tmp/panel"}, "/tmp/panel"),
+        ({"TOPO_CACHE_DIR": "/tmp/cache"}, "/tmp/cache"),
+        ({"TOPO_CACHE_DIR": "/tmp/cache", "TOPO_PANEL_DIR": "/tmp/panel"}, "/tmp/cache"),
+    ]:
+        got = _load_writer_panel_dir(monkeypatch, tmp_path, env)
+        assert got == want, env
+        assert got == DL.cache_dir(), env
+
