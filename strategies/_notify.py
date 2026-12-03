@@ -213,13 +213,20 @@ def build_card(title: str, body: str, template: str = "blue",
 
 def send_card(title: str, body: str, *, images=None, card=None,
               dry_run: bool = False) -> dict:
-    """发**飞书交互式卡片** + 邮件文本（图随邮件内联）。
+    """发**飞书交互式卡片**（只走飞书，不发邮件）。
+
+    ⚠️ 2026-12-03 大佬：「技术分解没交易机会就别发邮件，飞书继续发，邮件不要发。
+    邮件是很珍重的。」→ ``send_card`` 以前不传 channels，data_hub.notify 默认
+    feishu+email，导致每条技术报告都被当成邮件再发一份（标题还会退化成正文首行）。
+    现改为**只发飞书**；需要邮件请显式调 :func:`send_email`，
+    由调用方自己判断「有没有交易机会」。
 
     ``card`` 不传时按 ``title + body`` 现拼一张；传了就原样发（保留调用方排版）。
     """
     if card is None:
         card = build_card(title, body)
-    return send(title, body, images=images, card=card, dry_run=dry_run)
+    return send(title, body, images=images, channels=("feishu",), card=card,
+                dry_run=dry_run)
 
 
 def send_feishu(title: str, body: str, dry_run: bool = False) -> dict:
