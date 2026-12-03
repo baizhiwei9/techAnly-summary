@@ -288,7 +288,7 @@ def send_email(sig, info, png):
             "| 布林上轨 | %s |\n| 中轴 MA20 | %s |\n| 布林下轨 | %s |\n"
             "| 股线（锚=1） | %.4f |\n| 债线（锚=1） | %.4f |\n"
             "| 股−债 | %+.4f |\n\n"
-            "距上轨 %s ｜ 距下轨 %s\n\n**图见附件。**"
+            "距上轨 %s ｜ 距下轨 %s\n\n**图见正文。**"
             % (info['date'], info['anchor_date'], items,
                info['R'],
                ('%.4f' % info['R_up']) if info['R_up'] else '—',
@@ -309,7 +309,8 @@ def send_email(sig, info, png):
     cmd = [sys.executable, os.path.join(WS, 'scripts', 'send_email.py'),
            '--subject', subj, '--body', body, '--html']
     if png and os.path.exists(png):
-        cmd += ['--attach', png]
+        # ⚠️ 2026-12-03：send_email.py 薄壳不支持 --attach（会整封发失败），改内嵌图
+        cmd += ['--inline', png]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     print('[email]', r.returncode, (r.stdout or '')[-200:], (r.stderr or '')[-300:])
     return r.returncode == 0

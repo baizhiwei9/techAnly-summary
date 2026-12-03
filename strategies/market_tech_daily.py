@@ -709,7 +709,7 @@ def mfdfa_email_alerts(dry_run=False):
             + "\n\n> 口径：Δα = charts/phase_mfdfa.rolling_delta_alpha(N=250)；"
               "λ1/λ2 = 60 日滚动相关矩阵前两个特征值（charts/rmt_rc）；"
               "斜率 = MA5.diff()，幅度门槛 |slope| > 1.5×近60日滚动中位数。"
-              "\n\n**📎 监控图见附件**（走势 + Δα + λ1/λ2 三栏，红色竖虚线 = Δα 破 P90 的位置）")
+              "\n\n**📎 监控图见正文**（走势 + Δα + λ1/λ2 三栏，红色竖虚线 = Δα 破 P90 的位置）")
 
     subj = "[MF-DFA告警] %s · %s" % (info.get("date") or "—", " / ".join(tags))
     if dry_run:
@@ -734,12 +734,15 @@ def mfdfa_email_alerts(dry_run=False):
         print("[mfdfa-email] 图 → %s（%.0f KB）"
               % (chart, os.path.getsize(chart) / 1024.0))
     else:
-        print("[mfdfa-email] ⚠️ 出图失败，本封邮件无附件")
+        print("[mfdfa-email] ⚠️ 出图失败，本封邮件无图")
 
+    # ⚠️ 2026-12-03：`scripts/send_email.py` 是 DataHub 通知库的薄壳，**不支持 --attach**
+    # （日志实测「薄壳不支持 --attach」→ 只要有图就整封发不出去）。
+    # 改用 --inline：图内嵌在正文里（cid: 引用），邮件客户端直接可见，比附件更好读。
     cmd = [sys.executable, os.path.join(WS, "scripts", "send_email.py"),
            "--subject", subj, "--body-file", fp]
     if chart:
-        cmd += ["--attach", chart]
+        cmd += ["--inline", chart]
     ok = False
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)

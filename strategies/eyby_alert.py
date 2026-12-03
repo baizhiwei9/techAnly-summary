@@ -213,7 +213,7 @@ def send_email(sig, info, png):
             "| 沪深300 PE(TTM) | %.2f |\n"
             "| 历史分位 | %s |\n\n"
             "> 口径：真实大底利差都在 +5.6pct 以上，最好的机会 +7~+8.7pct；"
-            "跌破 5.5pct = 已脱离底部区间档位。\n\n**图见附件。**"
+            "跌破 5.5pct = 已脱离底部区间档位。\n\n**图见正文。**"
             % (info['date'], items, info['spread'], info['dist_floor_pp'],
                info['ey'], info['by'], info['pe'],
                ('%.1f%%' % info['pct']) if info['pct'] is not None else '—'))
@@ -229,7 +229,8 @@ def send_email(sig, info, png):
     cmd = [sys.executable, os.path.join(WS, 'scripts', 'send_email.py'),
            '--subject', subj, '--body', body, '--html']
     if png and os.path.exists(png):
-        cmd += ['--attach', png]
+        # ⚠️ 2026-12-03：send_email.py 薄壳不支持 --attach（会整封发失败），改内嵌图
+        cmd += ['--inline', png]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     print('[email]', r.returncode, (r.stdout or '')[-200:], (r.stderr or '')[-300:])
     return r.returncode == 0
