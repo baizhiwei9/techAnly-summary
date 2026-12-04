@@ -35,16 +35,19 @@
 
 ## 三、运行
 
+**本目录是所有小波逻辑的唯一真源**。调用方（precious-task 模拟盘、统一监控流水线）
+不得再复制一份 `strategies/`，统一从本仓库导入 `wavelet.strategies.*`。
+
 ```bash
-# 手动跑一次
-cd wavelet
-python3 signal_monitor.py
+# 手动跑一次（仓库根目录）
+PYTHONPATH=/path/to/techAnly-summary python3 -m wavelet.signal_monitor
 
 # crontab（工作日 5 次：10:15 / 11:35 / 14:15 / 15:10 / 22:15）
 15 10 * * 1-5 /path/to/wavelet/run_monitor.sh >> /var/log/wavelet_signal_monitor.log 2>&1
 ```
 
 依赖：`numpy pandas pywt akshare requests`，推送另需 `lark-cli`（可选）。
+交易日判断复用 `chanlun/multiscale/monitor/trading_calendar.py`，不再单独维护日历。
 
 ## 四、环境变量（去敏后唯一配置入口）
 
@@ -52,6 +55,10 @@ python3 signal_monitor.py
 |---|---|---|
 | `WAVELET_FEISHU_CHAT_ID` | 推送时必填 | 飞书群 chat_id；不设则只算不发 |
 | `WAVELET_SIGNAL_FILE` | 否 | 信号共享文件，默认 `/tmp/wavelet_latest_signals.json` |
+| `WAVELET_STATE_DIR` | 否 | 信号去重状态目录，默认 `wavelet/state` |
+| `WAVELET_DATA_DIR` | 否 | 行情缓存目录，默认 `wavelet/data` |
+| `WAVELET_PUSH` | 否 | `1/true/yes/on` 强制开推送（优先于 push 配置） |
+| `PUSH_CONFIG_FILE` / `DASHBOARD_ROOT` | 否 | 统一 push 配置；读不到时默认不发 |
 | `LARKSUITE_CLI_CONFIG_DIR` | 推送时 | lark-cli 配置目录 |
 | `LARKSUITE_CLI_DATA_DIR` | 否 | 默认同配置目录 |
 | `LARKSUITE_CLI_LOG_DIR` | 否 | 默认 `/tmp` |

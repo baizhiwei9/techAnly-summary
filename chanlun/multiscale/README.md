@@ -25,8 +25,12 @@ techAnly_合并多尺度交易/
     │   └── compare_v2_batch2.py      # 第二批旧/新对比出图
     ├── Strategy/
     │   └── chanlun_fractal_Strategy.py  # 生产监控：期货+股指期货+ETF，四级周期
+    ├── monitor/                # 统一监控流水线（6策略 → 汇总 → 飞书）
+    │   ├── main.py             #   5分钟一轮：数据→策略→共识→通知
+    │   ├── trading_calendar.py #   交易日/时段/夜盘判定（含周五夜盘修复）
+    │   ├── strategy_chanlun.py #   缠论均线版盘中监控（15m，有状态）
+    │   └── README.md           #   部署与口径说明
     ├── data_fetcher.py        # 数据采集（akshare / tushare）
-    ├── run_unified_monitor.py # 统一监控入口
     └── reports/batch2_compare/ # 2026-11-11 新旧信号对比图 + CSV
 ```
 
@@ -61,10 +65,16 @@ python -m chanlun_backtest.run_ma_scan --level week --symbol sh510300
 
 # 第二批新旧信号对比（只读，不写实盘状态）
 python -m chanlun_backtest.compare_v2_batch2
+
+# 统一监控流水线（期货/ETF，5分钟一轮；先按 monitor/README.md 配置环境变量）
+python -m chanlun.multiscale.monitor.main
 ```
 
 ## 注意
 
 - `structure_signals_v2.py` 为**候选实现**，尚未接入实盘；实盘仍走 `structure_signals.detect_structure_signals`。
 - 运行需 `pandas / numpy / akshare / matplotlib / scipy / TA-Lib`（远程库另有 requirements.txt）。
-- 账户、飞书 chat_id、绝对路径等敏感信息以环境变量注入，不写死在代码里。
+- 账户、飞书 webhook / chat_id、状态目录等敏感信息全部以环境变量注入，
+  `monitor/` 下不落真实值，样例见 `monitor/env.example.sh`。
+- 缠论分型版用 `chanlun_backtest`；缠论均线版盘中监控用 `monitor/strategy_chanlun.py`，
+  日线/周线扫描与出图用 `chan_ma_trend_v2`，两者口径一致但用途不同，不要互换。

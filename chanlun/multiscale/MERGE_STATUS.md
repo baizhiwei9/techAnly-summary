@@ -97,3 +97,34 @@
 1. 人工复核第二批 v2 三买（尤其科创50ETF 日线）后，决定是否将 `structure_signals_v2` 接实盘
 2. 实盘监控继续用 `Strategy/chanlun_fractal_Strategy.py`（v1 信号 + 四级闸门）；切 v2 前先跑灰度对比
 3. `wavelet_day` 验证稳定后合入 `main`
+
+## 2026-12-04 统一监控层并入
+
+线上 6 套策略监控（三重滤网 / 顾比 / XGBoost / tsdiff / 缠论均线版 /
+缠论分型版 / 价差回归）已收拢为 `monitor/` 一条流水线：
+
+- 新增 `monitor/main.py`、`notifier.py`、`consensus.py`、各策略监控壳与价差模块；
+- 缠论分型版直接复用本目录 `Strategy/chanlun_fractal_Strategy.py`，
+  库依赖为 `chanlun_backtest`（`structure_indicators` / `structure_signals` / `signal_gates`）；
+- 缠论均线版盘中监控使用 `monitor/strategy_chanlun.py`（有状态、15 分钟），
+  日线/周线扫描仍走 `chanlun_backtest/ma_trend.py` → `chan_ma_trend_v2`，两者不互换；
+- 飞书 webhook / chat_id / 状态路径全部改为环境变量注入，仓库内不落真实值；
+- 抽出 `trading_calendar.py` 并修复周五夜盘被误判为休市的问题，附单测。
+
+## 2026-12-04 技术分析库单一真源化
+
+按「所有技术分析库都以 techAnly-summary 为准、不保留多套副本」收口：
+
+- **小波**：`wavelet/strategies/*` 为唯一实现。`wavelet/signal_monitor.py` 改为
+  包内绝对导入（仓库根自动加入 `sys.path`），状态/缓存目录走
+  `WAVELET_STATE_DIR` / `WAVELET_DATA_DIR`，飞书推送开关走
+  `WAVELET_PUSH` / `PUSH_CONFIG_FILE`；交易日判断复用
+  `chanlun/multiscale/monitor/trading_calendar.py`，不再各自维护日历。
+  `wavelet/run_monitor.sh` 改为 `python3 -m wavelet.signal_monitor`。
+- **多尺度/缠论**：`chanlun/multiscale/chanlun_backtest` 与
+  `chanlun/multiscale/Strategy` 为唯一实现；monitor 层直接导入，不再复制。
+- **消费方**：precious-task 的 `_impl/wavelet` 删除 `strategies/` 副本，
+  `_impl/chan_sim` 通过 `TECHANLY_LIB` / `TECHANLY_WAVELET_LIB` 指向本仓库；
+  线上统一监控由 `python3 -m chanlun.multiscale.monitor.main` 启动。
+- monitor 的 `.prev_signals.json` / `.signal_cooldowns.json` /
+  `.multiscale_state.json` 也支持环境变量指定，部署时指向既有状态文件，避免重启丢去重。
