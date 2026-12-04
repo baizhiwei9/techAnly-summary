@@ -15,6 +15,8 @@ dependencies = [
 [project.optional-dependencies]
 # 统一监控流水线里的 XGBoost 策略需要；不装也能跑其余策略
 monitor = ["xgboost>=1.7"]
+# 小波多尺度策略（wavelet/）需要 PyWavelets；不装则 wavelet 相关模块不可用
+wavelet = ["PyWavelets>=1.4"]
 
 [project.urls]
 "AnchorStructor" = "https://github.com/baizhiwei9/AnchorStructor"

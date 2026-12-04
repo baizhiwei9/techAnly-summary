@@ -200,12 +200,18 @@ def analyze_consensus(all_views):
 
 # 上一周期的信号状态（用于变化检测，持久化到文件避免重启丢失）
 # symbol -> {"bull": frozenset("strategy", ...), "bear": frozenset(...)}
-_SIGNAL_STATE_FILE = os.path.join(os.path.dirname(__file__), ".prev_signals.json")
+_SIGNAL_STATE_FILE = os.environ.get(
+    "MONITOR_PREV_SIGNALS_FILE",
+    os.path.join(os.path.dirname(__file__), ".prev_signals.json"),
+)
 
 # 信号冷却期（秒）：同一品种同方向信号发送后，N秒内不重复发送
 # 防止信号在周期之间振荡（出现→消失→重现）导致用户收到重复通知
 _SIGNAL_COOLDOWN_SECS = 30 * 60  # 30分钟
-_COOLDOWN_FILE = os.path.join(os.path.dirname(__file__), ".signal_cooldowns.json")
+_COOLDOWN_FILE = os.environ.get(
+    "MONITOR_COOLDOWN_FILE",
+    os.path.join(os.path.dirname(__file__), ".signal_cooldowns.json"),
+)
 
 def _encode_sig(strategy, reason):
     """编码策略名+理由为可序列化的字符串"""
@@ -575,7 +581,7 @@ def load_wavelet_views():
     """读取小波策略导出的最新信号，转为统一观点格式
     返回: {symbol: {"name": str, "direction": int, "reason": str, "timeframe": str}}
     """
-    shared_file = '/tmp/wavelet_latest_signals.json'
+    shared_file = os.environ.get("WAVELET_SIGNAL_FILE", "/tmp/wavelet_latest_signals.json")
     if not os.path.exists(shared_file):
         return {}
 
@@ -671,7 +677,10 @@ def load_wavelet_views():
 
 
 # === 多尺度交易群增量通知状态 ===
-_MULTISCALE_STATE_FILE = os.path.join(os.path.dirname(__file__), ".multiscale_state.json")
+_MULTISCALE_STATE_FILE = os.environ.get(
+    "MONITOR_MULTISCALE_STATE_FILE",
+    os.path.join(os.path.dirname(__file__), ".multiscale_state.json"),
+)
 
 def _load_multiscale_state():
     """加载多尺度增量通知状态"""

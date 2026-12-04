@@ -6,12 +6,11 @@
 import sys
 import os
 
-# 交易日检查是部署机的可选依赖；公开库 clone 后没有这个模块，跳过即可（crontab 只在交易日跑）
-try:
-    from trading_day_check import check_trading_day
-    check_trading_day()
-except ImportError:
-    pass
+# 以脚本方式运行时（python3 wavelet/signal_monitor.py）把仓库根加进 sys.path，
+# 保证 wavelet.* / chanlun.* 这些 canonical 包能被导入。
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 
 import json
 import numpy as np
@@ -25,8 +24,8 @@ from wavelet.strategies.wavelet_futures_v5 import build_sig_futures_v5, backtest
 # ===== 配置 =====
 # 飞书群 ID 只走环境变量，公开库不放真实 chat_id（部署机在 crontab/env 里配置）
 FEISHU_CHAT_ID = os.environ.get('WAVELET_FEISHU_CHAT_ID', '')
-DATA_DIR = os.path.join(os.path.dirname(__file__), 'data')
-STATE_DIR = os.path.join(os.path.dirname(__file__), 'state')
+DATA_DIR = os.environ.get('WAVELET_DATA_DIR') or os.path.join(os.path.dirname(__file__), 'data')
+STATE_DIR = os.environ.get('WAVELET_STATE_DIR') or os.path.join(os.path.dirname(__file__), 'state')
 os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(STATE_DIR, exist_ok=True)
 
@@ -344,12 +343,42 @@ def is_new_signal(date_str, state, key):
 
 
 # ===== 飞书推送 =====
+def _push_enabled(key: str = "wavelet") -> bool:
+    """该模块要不要发飞书。部署机可用统一 push 配置做总开关。
+
+    优先级：环境变量 WAVELET_PUSH > 显式 PUSH_CONFIG_FILE > Dashboard config/push.json > False。
+    配置里没有 key 时看 default；读不到配置默认关闭，避免误发。
+    """
+    env = os.environ.get("WAVELET_PUSH")
+    if env is not None:
+        return env.strip().lower() in ("1", "true", "yes", "on")
+    root = os.environ.get("DASHBOARD_ROOT") or ""
+    candidates = [os.environ.get("PUSH_CONFIG_FILE") or ""]
+    if root:
+        candidates.append(os.path.join(root, "config", "push.json"))
+    for p in candidates:
+        if not p:
+            continue
+        try:
+            with open(p, encoding="utf-8") as f:
+                conf = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if key in conf:
+            return bool(conf[key])
+        return bool(conf.get("default", False))
+    return False
+
+
 def send_feishu_message(chat_id, content):
     """发送飞书消息（卡片）"""
     import subprocess
 
     if not chat_id:
         return False, "未设置 WAVELET_FEISHU_CHAT_ID，跳过推送"
+    if not _push_enabled("wavelet"):
+        print("[小波] 推送已关闭（WAVELET_PUSH / push.json wavelet=false），只跑不发")
+        return False, "推送已关闭"
 
     cmd = [
         'lark-cli', 'api', 'POST', '/open-apis/im/v1/messages',
@@ -1013,4 +1042,12 @@ def export_signals_for_consensus(state):
 
 
 if __name__ == '__main__':
+    # 交易日判断统一走 chanlun.multiscale.monitor.trading_calendar，库里只有这一套日历逻辑。
+    try:
+        from chanlun.multiscale.monitor.trading_calendar import is_trading_day
+        if not is_trading_day():
+            print(f"[小波] {datetime.now().strftime('%Y-%m-%d')} 非交易日，跳过")
+            sys.exit(0)
+    except ImportError:
+        pass
     run_monitor()
