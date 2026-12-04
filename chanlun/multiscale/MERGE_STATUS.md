@@ -97,3 +97,16 @@
 1. 人工复核第二批 v2 三买（尤其科创50ETF 日线）后，决定是否将 `structure_signals_v2` 接实盘
 2. 实盘监控继续用 `Strategy/chanlun_fractal_Strategy.py`（v1 信号 + 四级闸门）；切 v2 前先跑灰度对比
 3. `wavelet_day` 验证稳定后合入 `main`
+
+## 2026-12-04 统一监控层并入
+
+线上 6 套策略监控（三重滤网 / 顾比 / XGBoost / tsdiff / 缠论均线版 /
+缠论分型版 / 价差回归）已收拢为 `monitor/` 一条流水线：
+
+- 新增 `monitor/main.py`、`notifier.py`、`consensus.py`、各策略监控壳与价差模块；
+- 缠论分型版直接复用本目录 `Strategy/chanlun_fractal_Strategy.py`，
+  库依赖为 `chanlun_backtest`（`structure_indicators` / `structure_signals` / `signal_gates`）；
+- 缠论均线版盘中监控使用 `monitor/strategy_chanlun.py`（有状态、15 分钟），
+  日线/周线扫描仍走 `chanlun_backtest/ma_trend.py` → `chan_ma_trend_v2`，两者不互换；
+- 飞书 webhook / chat_id / 状态路径全部改为环境变量注入，仓库内不落真实值；
+- 抽出 `trading_calendar.py` 并修复周五夜盘被误判为休市的问题，附单测。
