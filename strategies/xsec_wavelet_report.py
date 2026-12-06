@@ -198,9 +198,10 @@ def build_signals():
                     r60 = float('nan')
                 sig['commodity'][k] = r60
         fut, basis, oi, vol, nmap, mmap = SIM.load_idx_panel_aligned(no_fetch=True)
-        if basis is not None:
+        b = basis.dropna(how='all') if basis is not None else None
+        if b is not None and len(b):
             sig['idx'] = {}
-            last = basis.dropna(how='all').index[-1]
+            last = b.index[-1]
             for k in basis.columns:
                 try:
                     sig['idx'][k] = float(basis.loc[last, k])
