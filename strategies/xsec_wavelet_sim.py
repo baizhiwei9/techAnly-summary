@@ -38,10 +38,25 @@ warnings.filterwarnings('ignore')
 # ---------- 路径 ----------
 HERE = os.path.dirname(os.path.abspath(__file__))
 WS = os.path.dirname(HERE)
-FW = os.path.join(WS, 'futures_wavelet_bt')
+
+
+def _legacy_dir(name):
+    """2026-12 仓库迁到 AnchorStructor 后 WS 变了，历史缓存/模拟盘状态还留在
+    OPENCLAW_WORKSPACE 下；这里优先认老位置，避免状态被当成「首次运行」重置。"""
+    base = (os.environ.get('OPENCLAW_WORKSPACE')
+            or os.path.expanduser('~/.openclaw/workspace'))
+    return os.path.join(base, name)
+
+
+FW = _legacy_dir('futures_wavelet_bt')
+if not os.path.isdir(FW):
+    FW = os.path.join(WS, 'futures_wavelet_bt')
 FW_CACHE = os.path.join(FW, '.cache')
-SIM_DIR = os.path.join(WS, 'memory', 'xsec_wavelet_sim')
+SIM_DIR = _legacy_dir(os.path.join('memory', 'xsec_wavelet_sim'))
+if not os.path.isdir(SIM_DIR):
+    SIM_DIR = os.path.join(WS, 'memory', 'xsec_wavelet_sim')
 CACHE = os.path.join(SIM_DIR, 'cache')
+os.makedirs(FW_CACHE, exist_ok=True)   # 行情缓存：仓库迁移后目录不在，缺它写 CSV 直接 OSError
 os.makedirs(SIM_DIR, exist_ok=True)
 os.makedirs(CACHE, exist_ok=True)
 STATE_FP = os.path.join(SIM_DIR, 'state.json')
@@ -214,6 +229,17 @@ def load_idx_panel(no_fetch=False):
     if os.path.exists(fpb):
         b = pd.read_csv(fpb, dtype=str)
         basic = {r['ts_code']: str(r['delist_date']) for _, r in b.iterrows()}
+    elif pro is not None and not no_fetch:
+        # 合约到期表是年化基差率的分母，缺它 ann_basis 全 NaN（股指栏整段空）。
+        # 仓库迁移后这个缓存没有随行，首次运行自动补一次并落盘。
+        try:
+            b = pro.fut_basic(exchange='CFFEX', fut_type='1',
+                              fields='ts_code,symbol,list_date,delist_date')
+            b.to_csv(fpb, index=False)
+            basic = {r['ts_code']: str(r['delist_date']) for _, r in b.iterrows()}
+            log(f'  cffex_basic 已补 {len(basic)} 条 → {fpb}')
+        except Exception as e:                                   # noqa: BLE001
+            log(f'  cffex_basic 拉取失败 {repr(e)[:80]}')
     outs = {}
     for k in IDX:
         fmain = os.path.join(FW_CACHE, f'fut_{k}_main.csv')
