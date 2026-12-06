@@ -85,8 +85,8 @@ def build_signals():
     # ---- ② 股指：年化基差率 ----
     fut, basis, oi, vol, nmap, mmap = SIM.load_idx_panel_aligned(no_fetch=False)
     idx_rows, idx_date = [], None
-    if basis is not None:
-        b = basis.dropna(how='all')
+    b = basis.dropna(how='all') if basis is not None else None
+    if b is not None and len(b):
         last = b.index[-1]
         idx_date = last.strftime('%Y-%m-%d')
         v = b.loc[last].dropna()
