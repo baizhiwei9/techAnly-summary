@@ -251,9 +251,10 @@ def fit_tvpvar_connectedness(
         hist = None
 
     if resume:
-        # 已有到 last_date 的全部历史；没有新数据直接返回
+        # 已有到 last_date 的全部历史；没有新数据直接返回（用历史日期对齐，
+        # 不能用 dates_all[:start_idx]：它包含先验窗口，行数会多于 hist 结果）
         if start_idx >= n_rows:
-            return _build_result(dates_all[:start_idx], names, config,
+            return _build_result(hist["dates"], names, config,
                                  hist, k, beta, P, sigma, n_rows)
         prior_n = 0
     else:
