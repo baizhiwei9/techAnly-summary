@@ -19,6 +19,8 @@ dependencies = [
 monitor = ["xgboost>=1.7"]
 # 小波多尺度策略（wavelet/）需要 PyWavelets；不装则 wavelet 相关模块不可用
 wavelet = ["PyWavelets>=1.4"]
+# charts.networks 的 Ricci 曲率 / 持久同调；纯连通性与 RMT 不需要这些
+networks = ["networkx>=3.0", "scipy>=1.9", "ripser>=0.6"]
 
 [project.urls]
 "AnchorStructor" = "https://github.com/baizhiwei9/AnchorStructor"

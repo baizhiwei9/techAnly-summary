@@ -16,6 +16,7 @@
 - :mod:`analytics.qvar`          分位数 VAR 连通性（statsmodels QuantReg）
 - :mod:`analytics.signals`       滚动 z 分数 / 分位 / 带宽跳变等通用信号
 - :mod:`analytics.pairs`         成对（bivariate）连通性验证
+- :mod:`analytics.intraday`      日内/日线技术状态快照（缠论结构 × 小波多尺度）
 
 快速开始
 --------
@@ -62,6 +63,11 @@ from .signals import (
     safe_float,
 )
 from .pairs import pairwise_connectedness
+from .intraday import (
+    chan_snapshot,
+    technical_snapshot,
+    wavelet_snapshot,
+)
 
 __all__ = [
     "__version__",
@@ -79,4 +85,6 @@ __all__ = [
     "rolling_zscore", "safe_float",
     # pairs
     "pairwise_connectedness",
+    # intraday technical state
+    "chan_snapshot", "wavelet_snapshot", "technical_snapshot",
 ]

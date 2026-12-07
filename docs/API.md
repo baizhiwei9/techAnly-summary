@@ -120,6 +120,8 @@ python3 chanlun/ma/chan_ma_chart.py --target 中证500 --n 300
 | `misc/core/notify.py` | **告警通知注册表**：库内只触发、通道由调用方注册（零内置通道，可公开） | `register` / `emit` / `emit_bool` / `autoload`，见附录 A |
 | `misc/core/mailer.py` | 通用 SMTP 工具（收发件人脱敏输出） | 见附录 A |
 | `charts/*` | 画图统一层：K线、买点、缠论、VWAP、拓扑、对比、网格 | `charts/registry.py` 注册表 |
+| `analytics/*` | 通用量化原语：高阶矩 / GFEVD / TVP-VAR / QVAR / 信号 / 成对 / 日内技术状态 | `realized_moments` `fit_tvpvar_connectedness` `technical_snapshot` |
+| `charts/networks/*` | 网络分析统一收口：连通性 + RMT + Ollivier-Ricci 曲率 + 持久同调 H0/H1 | `spillover_diagnostics` `ricci_curvature` `persistent_homology` |
 | `smc/*` | SMC 多资产模拟交易引擎（结构/回测/DB/通知/飞书） | `smc_core` `smc_engine` `smc_db` |
 | `topology/*` | SPD 流形 + TDA + 里奇曲率；`run.py` 为统一入口 | `spd.compute` `run.main` |
 | `wavelet/*` | AC1-VMD 趋势层、小波信号监控（独立模块） | 见附录 A |
