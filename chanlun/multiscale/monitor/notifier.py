@@ -86,6 +86,20 @@ def _log_send_error(context, detail):
         pass
 
 
+def _cli_error_detail(stderr):
+    """lark-cli 失败时 JSON 往往写到 stderr（stdout 为空），提取可读错误"""
+    try:
+        obj = json.loads(stderr) if stderr else {}
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    err = obj.get('error') if isinstance(obj, dict) else None
+    if not isinstance(err, dict):
+        return ""
+    code = err.get('code')
+    msg = err.get('message') or err.get('subtype') or '未知错误'
+    return f"{msg} (code={code})" if code is not None else msg
+
+
 def _check_lark_cli_health():
     """检查 lark-cli 是否可用，返回 "ok" 或错误描述"""
     try:
@@ -320,6 +334,7 @@ def send_to_chat(chat_id, title, content, header_prefix="【期货监控】", te
     card_json = json.dumps(card, ensure_ascii=False)
     cmd = [
         'lark-cli', 'api', 'POST', '/open-apis/im/v1/messages',
+        '--as', 'bot',
         '--params', '{"receive_id_type":"chat_id"}',
         '--data', json.dumps({
             'receive_id': chat_id,
@@ -340,7 +355,9 @@ def send_to_chat(chat_id, title, content, header_prefix="【期货监控】", te
             stderr = result.stderr.strip()
 
             if not stdout:
-                last_error = f"无响应(attempt {attempt+1}), rc={result.returncode}, stderr={stderr[:300]}"
+                err_detail = _cli_error_detail(stderr)
+                last_error = (f"API错误: {err_detail}" if err_detail
+                              else f"无响应(attempt {attempt+1}), rc={result.returncode}, stderr={stderr[:300]}")
                 _log_send_error("chat卡片发送", last_error)
                 if attempt == 0:
                     # 首次失败: 检查是否认证问题，尝试修复后降级文本
@@ -440,6 +457,7 @@ def send_text_to_chat(chat_id, text):
 
     cmd = [
         'lark-cli', 'api', 'POST', '/open-apis/im/v1/messages',
+        '--as', 'bot',
         '--params', '{"receive_id_type":"chat_id"}',
         '--data', json.dumps({
             'receive_id': chat_id,
@@ -453,7 +471,9 @@ def send_text_to_chat(chat_id, text):
         stderr = result.stderr.strip()
 
         if not stdout:
-            detail = f"无响应, rc={result.returncode}, stderr={stderr[:300]}"
+            err_detail = _cli_error_detail(stderr)
+            detail = (f"API错误: {err_detail}" if err_detail
+                      else f"无响应, rc={result.returncode}, stderr={stderr[:300]}")
             _log_send_error("text发送", detail)
             return False
 

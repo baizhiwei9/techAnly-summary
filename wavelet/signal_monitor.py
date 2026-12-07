@@ -382,6 +382,7 @@ def send_feishu_message(chat_id, content):
 
     cmd = [
         'lark-cli', 'api', 'POST', '/open-apis/im/v1/messages',
+        '--as', 'bot',
         '--params', '{"receive_id_type":"chat_id"}',
         '--data', json.dumps({
             'receive_id': chat_id,
@@ -409,6 +410,7 @@ def send_feishu_text(chat_id, text):
     import subprocess
     cmd = [
         'lark-cli', 'api', 'POST', '/open-apis/im/v1/messages',
+        '--as', 'bot',
         '--params', '{"receive_id_type":"chat_id"}',
         '--data', json.dumps({
             'receive_id': chat_id,
