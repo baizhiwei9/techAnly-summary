@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """威科夫量能 z 分数 + 买卖点判定（纯函数，无取数/无网络）
 
-算法唯一实现：`wyckoff/logic.py`。画图在 `charts/wyckoff.py`，使用说明见
+算法唯一实现：`wyckoff/logic.py`。画图在 `charts/wyckoff_chart.py`，使用说明见
 `skills/wyckoff/SKILL.md`。任何调用方都直接 import 本模块，不再各自维护口径。
 
 口径来自 `wyckoff-zscore-spec.md` v1.0，按行业/概念指数场景落地：

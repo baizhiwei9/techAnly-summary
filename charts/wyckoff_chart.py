@@ -14,9 +14,9 @@
 标题、箭头偏移或手工点位可用 --events JSON 覆盖（参考图那种“原来”的画法）。
 
 用法：
-  python3 -m charts.wyckoff --target 300308.SZ --name 中际旭创 --out /tmp/zjxc.png
-  python3 -m charts.wyckoff --target 中证500 --kind index --n 160
-  python3 -m charts.wyckoff --target 300308.SZ --view-start 2026-06-01 \
+  python3 -m charts.wyckoff_chart --target 300308.SZ --name 中际旭创 --out /tmp/zjxc.png
+  python3 -m charts.wyckoff_chart --target 中证500 --kind index --n 160
+  python3 -m charts.wyckoff_chart --target 300308.SZ --view-start 2026-06-01 \
       --events zjxc_events.json --out /tmp/zjxc.png
 """
 from __future__ import annotations

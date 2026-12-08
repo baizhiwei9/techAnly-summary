@@ -1,6 +1,6 @@
 # wyckoff/ · 威科夫量能 z 分数
 
-**算法唯一实现**。纯函数，不取数、不联网；画图在 `charts/wyckoff.py`，
+**算法唯一实现**。纯函数，不取数、不联网；画图在 `charts/wyckoff_chart.py`，
 使用说明见 `skills/wyckoff/SKILL.md`。
 
 ```

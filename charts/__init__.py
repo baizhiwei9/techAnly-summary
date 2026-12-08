@@ -12,7 +12,7 @@
   charts.topology       SPD 流形图（plot_spd / plot_phase / plot_multi）
   charts.terrain        黎曼流形地形图（build）
   charts.compare        笔/分型 引擎差异对比图（draw_engine_compare）
-  charts.wyckoff        威科夫三层图（K线+关键点 / 成交量 / z 分数；标已触发买卖点）
+  charts.wyckoff_chart        威科夫三层图（K线+关键点 / 成交量 / z 分数；标已触发买卖点）
 
 统一入口（惰性导入，避免 import charts 时把 mplfinance/ripser/chan_smc_index 全拉起来）：
 
@@ -56,8 +56,8 @@ _LAZY = {
     # trend_panel（五大宽基趋势面板）
     "build_trend_panel": ("trend_panel", "build"),
     # wyckoff（威科夫三层图；算法在 wyckoff/logic.py）
-    "plot_wyckoff": ("wyckoff", "plot_wyckoff"),
-    "draw_wyckoff": ("wyckoff", "draw"),
+    "plot_wyckoff": ("wyckoff_chart", "plot_wyckoff"),
+    "draw_wyckoff": ("wyckoff_chart", "draw"),
 }
 
 __all__ = list(_LAZY.keys()) + [

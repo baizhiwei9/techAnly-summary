@@ -6,7 +6,7 @@ description: "威科夫结构分析：量能 z 分数判吸筹/派发 + 可执�
 # 威科夫 · 量能 z 分数 + 买卖点
 
 **算法唯一实现**：`wyckoff/logic.py`（纯函数，不取数、不联网）。
-**画图**：`charts/wyckoff.py`（取数 + 三层图）。
+**画图**：`charts/wyckoff_chart.py`（取数 + 三层图）。
 任何调用方都直接 import 这两个模块，不要另抄一份口径。
 
 本技能回答两个问题：
@@ -73,28 +73,28 @@ description: "威科夫结构分析：量能 z 分数判吸筹/派发 + 可执�
 ### 出图（日线）
 
 ```bash
-python3 -m charts.wyckoff --target 300308.SZ --name 中际旭创 --out /tmp/zjxc.png
-python3 -m charts.wyckoff --target 中证500 --kind index --n 160
-python3 -m charts.wyckoff --target 600519 --view-start 2026-06-01
+python3 -m charts.wyckoff_chart --target 300308.SZ --name 中际旭创 --out /tmp/zjxc.png
+python3 -m charts.wyckoff_chart --target 中证500 --kind index --n 160
+python3 -m charts.wyckoff_chart --target 600519 --view-start 2026-06-01
 ```
 
 ### 出图（分钟线）
 
 ```bash
 # 新浪分钟线，指数/个股通用；结构阈值按周期自动缩放
-python3 -m charts.wyckoff --target sh000016 --name 上证50 --intraday 15 --datalen 1023
+python3 -m charts.wyckoff_chart --target sh000016 --name 上证50 --intraday 15 --datalen 1023
 ```
 
 ### 只要文本
 
 ```bash
-python3 -m charts.wyckoff -t 中证500 --kind index --text --no-chart
+python3 -m charts.wyckoff_chart -t 中证500 --kind index --text --no-chart
 ```
 
 ### 手工覆盖关键点
 
 ```bash
-python3 -m charts.wyckoff -t 300308.SZ --events events.json --out /tmp/zjxc.png
+python3 -m charts.wyckoff_chart -t 300308.SZ --events events.json --out /tmp/zjxc.png
 ```
 
 `events.json`：`[{code,date,title?,price?,dx?,dy?,origin_date?}]`。

@@ -125,7 +125,7 @@ python3 misc/strategies/run_level.py --target 600519 --level week   # 周线（�
 | SMC | ✅ | ✅ | ✅ | ✅ | `smc/smc_core.py` / `misc/strategies/run_level.py` |
 | VWAP 六轨 | ✅ | ✅ | ✅ | ✅ | `smc/smc_core.py` / `misc/strategies/run_level.py` |
 | 小波·多尺度 | ❌ | ⚠️停用 | ✅ | ✅（过滤） | `wavelet/` |
-| 威科夫吸筹 | 盘中（过滤层周/日） | — | ✅ | ✅（过滤） | `wyckoff/logic.py`（算法）/ `charts/wyckoff.py`（图）/ `misc/engine/wyckoff_buypoint_v2.py`（买点层） |
+| 威科夫吸筹 | 盘中（过滤层周/日） | — | ✅ | ✅（过滤） | `wyckoff/logic.py`（算法）/ `charts/wyckoff_chart.py`（图）/ `misc/engine/wyckoff_buypoint_v2.py`（买点层） |
 
 > 完整说明与「为什么小波不套 15 分钟」见 **[strategies/README.md](strategies/README.md)**。
 
@@ -560,7 +560,7 @@ wavelet/                    ③ 小波
 wyckoff/                    ④ 威科夫（量能 z 分数 · 买卖点）
   logic.py                  **算法唯一实现**（pos120 / z60 / z120 → 信号 / 关键点 / 买卖点）
   __init__.py               公开 API 导出
-                            （画图在 charts/wyckoff.py，使用说明在 skills/wyckoff/SKILL.md）
+                            （画图在 charts/wyckoff_chart.py，使用说明在 skills/wyckoff/SKILL.md）
 
 misc/                       ⑤ 其余全部（杂项）
   core/                     ── 共享底层（谁都用）
