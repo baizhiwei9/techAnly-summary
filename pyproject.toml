@@ -42,5 +42,5 @@ py-modules = ["_techanly_cli"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["chanlun*", "charts*", "topology*", "smc*", "wavelet*", "misc*", "strategies*", "analytics*"]
+include = ["chanlun*", "charts*", "topology*", "smc*", "wavelet*", "misc*", "strategies*", "wyckoff*", "analytics*"]
 namespaces = true
