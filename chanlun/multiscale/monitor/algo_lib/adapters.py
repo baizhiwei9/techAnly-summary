@@ -28,12 +28,13 @@ def _import_first(*paths: str):
     raise last_error  # type: ignore[misc]
 
 
-def _ctx(bars: list[dict], name: str, symbol: str, sector: str) -> dict:
+def _ctx(bars: list[dict], name: str, symbol: str, sector: str,
+         timeframe: str = "15m") -> dict:
     return {
         "name": name,
         "symbol": symbol,
         "sector": sector,
-        "timeframe": "15m",
+        "timeframe": timeframe,
         "price": last_price(bars),
         "bar_time": last_bar_time(bars),
     }
@@ -98,10 +99,11 @@ def wavelet(bars, ctx):
     df = bars_to_indexed(bars)
     if len(df) < 200:
         return []
-    # 15m 数据只有约 1000 根、约 10 周：周线窗口从 30 缩放为 6。
+    # 周线窗口按级别给：15m 只有约 10 周数据，缩到 6；1h/日线用原生 30 周。
+    weekly_w = 6 if ctx.get("timeframe") == "15m" else 30
     r = V5.build_sig_futures_v5(
         df, atr_mult=2.0, exit_ma=40, confirm_days=2,
-        wt_w=100, level=3, weekly_w=6,
+        wt_w=100, level=3, weekly_w=weekly_w,
     )
     sig = np.asarray(r.get("sig"), dtype=float)
     if len(sig) == 0:
@@ -170,7 +172,8 @@ def chanlun_fractal(bars, ctx):
         "Strategy.chanlun_fractal_Strategy",
     )
 
-    sigs = CF.analyze_symbol(bars, min_bars=50, tf_id="15m", use_gates=False)
+    sigs = CF.analyze_symbol(bars, min_bars=50,
+                             tf_id=ctx.get("timeframe", "15m"), use_gates=False)
     recent = [s for s in (sigs or []) if int(s.get("age", 10 ** 6)) <= RECENT_BARS]
     if not recent:
         return []
@@ -354,12 +357,13 @@ ALGORITHMS: dict[str, callable] = {
 }
 
 
-def run_one(algo: str, bars: list[dict], symbol: str, name: str, sector: str):
+def run_one(algo: str, bars: list[dict], symbol: str, name: str, sector: str,
+            timeframe: str = "15m"):
     """进程池入口：跑单个 (品种, 算法)。返回 signal dict 或错误文本。"""
     fn = ALGORITHMS.get(algo)
     if fn is None:
         return algo, "unknown", []
-    ctx = _ctx(bars, name, symbol, sector)
+    ctx = _ctx(bars, name, symbol, sector, timeframe)
     try:
         sigs = fn(bars, ctx) or []
         return algo, None, [s.to_dict() for s in sigs]

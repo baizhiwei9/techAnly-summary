@@ -27,9 +27,11 @@ def _run_symbol_task(payload: tuple[dict, list[str]]):
     item, algos = payload
     signals: list[dict] = []
     errors: list[dict] = []
+    timeframe = item.get("timeframe", "15m")
     for algo in algos:
         algo_name, err, sigs = run_one(
-            algo, item["bars"], item["symbol"], item["name"], item["sector"]
+            algo, item["bars"], item["symbol"], item["name"], item["sector"],
+            timeframe=timeframe,
         )
         if err:
             errors.append({"symbol": item["symbol"], "algo": algo_name, "error": err})
@@ -37,20 +39,30 @@ def _run_symbol_task(payload: tuple[dict, list[str]]):
     return signals, errors
 
 
+_FETCHERS = {
+    "15m": "get_futures_15min",
+    "1h": "get_futures_60min",
+    "daily": "get_futures_daily",
+}
+
+
 def fetch_items(sectors: list[str] | None = None,
-                fetch_workers: int = 10) -> tuple[list[dict], list[dict]]:
-    """并发拉取 15m K 线。返回 (items, fetch_errors)。"""
+                fetch_workers: int = 10,
+                timeframe: str = "15m") -> tuple[list[dict], list[dict]]:
+    """并发拉取指定级别 K 线。返回 (items, fetch_errors)。"""
+    fetch_name = _FETCHERS.get(timeframe, _FETCHERS["15m"])
     try:
-        from chanlun.multiscale.data_fetcher import get_futures_15min
+        from chanlun.multiscale import data_fetcher
     except ImportError:
-        from data_fetcher import get_futures_15min
+        import data_fetcher
+    fetcher = getattr(data_fetcher, fetch_name)
 
     symbols = all_symbols(sectors)
     items: list[dict] = []
     errors: list[dict] = []
 
     def _fetch(symbol: str):
-        return symbol, get_futures_15min(symbol)
+        return symbol, fetcher(symbol)
 
     with ThreadPoolExecutor(max_workers=min(fetch_workers, len(symbols))) as ex:
         futures = {ex.submit(_fetch, sym): (sym, name, sector)
@@ -62,7 +74,8 @@ def fetch_items(sectors: list[str] | None = None,
                 if not bars:
                     errors.append({"symbol": sym, "error": "empty bars"})
                     continue
-                items.append({"symbol": sym, "name": name, "sector": sector, "bars": bars})
+                items.append({"symbol": sym, "name": name, "sector": sector,
+                              "bars": bars, "timeframe": timeframe})
             except Exception as exc:
                 errors.append({"symbol": sym, "error": f"{type(exc).__name__}: {exc}"})
 
