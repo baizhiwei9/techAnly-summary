@@ -82,6 +82,7 @@ FILES = [
     "skills/tech-summary/SKILL.md",
     "skills/chan-ma-trend/SKILL.md",
     "skills/wyckoff/SKILL.md",
+    "skills/wyckoff/scripts/analyze.py",
 ]
 # 发布工具自身（已剥掉本机路径的公开版）
 PUBLISH_TOOLS = {
