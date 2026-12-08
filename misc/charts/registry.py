@@ -210,6 +210,20 @@ CHARTS = [
         kind="script",
         entry=None,
     ),
+    dict(
+        name="wyckoff",
+        keywords=["威科夫", "威科夫图", "威科夫结构", "量能z分数", "吸筹", "派发",
+                  "wyckoff", "威科夫买卖点", "买卖点标注"],
+        desc="威科夫三层图：①K线 + 关键点（BC/LPSY/SC/AR/ST/Spring/SOS/LPS/UTAD）+ 阶段色块 "
+             "②成交量（按 z60 着色）③z60·z120 曲线 + 阈值线。图上标注**已触发**买卖点"
+             "（大箭头 + 时间/价格）与失效灰叉；小三角只是待确认候选。"
+             "算法唯一实现 wyckoff/logic.py，本图只取数+画图；日线/分钟线通用",
+        module="charts/wyckoff_chart.py",
+        default_out="reports/charts/wyckoff",
+        out_kind="file",
+        kind="script",
+        entry=None,
+    ),
 ]
 
 
