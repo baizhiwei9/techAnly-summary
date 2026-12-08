@@ -1,0 +1,91 @@
+# 期货 15m 统一算法库
+
+把原先分散在 `Strategy/`、`monitor/strategy_*.py`、`wyckoff/`、`wavelet/` 的各算法，
+统一成「同一份 15 分钟 K 线 → 全部算法各跑一遍 → 归一成同一种信号 → 品种级交易卡片」。
+5 分钟变体不再单独出信号，统一以 15 分钟为准。
+
+## 目录
+
+| 文件 | 作用 |
+|---|---|
+| `universe.py` | 有色 / 黑色 / 农产品 / 化工 共 33 个主连合约 |
+| `types.py` | 统一信号 `AlgoSignal`：品种、板块、周期、多空、算法、依据 |
+| `adapters.py` | 9 个算法适配器 + 注册表 |
+| `runner.py` | 取数（线程池）+ 多进程过滤（进程池，整轮超时） |
+| `card.py` | 飞书交互卡片 JSON + Markdown 表（产品/算法/多空/级别/买卖点/依据） |
+| `demo.py` | 本地演示 CLI，默认只打印/落盘，不发飞书 |
+| `rpc.py` | 换行 JSON 的 TCP RPC（默认 127.0.0.1:8817） |
+
+## 算法（9 个）
+
+| 名称 | 来源 | 15m 适配说明 |
+|---|---|---|
+| 威科夫 | `wyckoff/logic.py` `analyse(kind="sector")` | 15m 约 1000 根，满足 ≥251 根 |
+| 小波 | `wavelet/aklib_bridge.py` → `aklib.wavelet` | 周线窗口 30 → 6（15m 只有约 10 周）；**缩放口径，尚未重新回测** |
+| AC-VMD | `wavelet/aklib_bridge.py` → `aklib.wavelet` | 只保留可交易方向：多=good+上行；空=good+下行，滤掉 regime=bad 的“假空” |
+| 缠论分型 | `chanlun/multiscale/Strategy/chanlun_fractal_Strategy.py` | `use_gates=False` 才能出 15m 信号；只认最近 16 根 |
+| 缠论均线 | `chanlun/multiscale/monitor/strategy_chanlun.py` | 直接喂 15m |
+| 三重滤网 | `chanlun/multiscale/monitor/strategy_triple_screen.py` | 由 5m 改为 15m，等价于取消 5m 变体 |
+| 顾比 | `chanlun/multiscale/monitor/strategy_gubi.py` | 直接喂 15m |
+| tsdiff | `chanlun/multiscale/monitor/strategy_tsdiff.py` | 直接喂 15m；`卖出` 记为偏空 |
+| XGBoost | `XGB_MODEL_DIR`（默认 `/root/Desktop/xgboost_models`） | 仅对已有模型的品种生效 |
+
+> 小波 / AC-VMD 的计算核在私有仓 `ak-library`：运行前把 ak-library 加进
+> `PYTHONPATH`，或 `pip install -e /path/to/ak-library`；未安装时这两个算法
+> 只报算法异常，不影响其它算法与整轮过滤。
+
+## 用法
+
+```bash
+# 仓库根目录执行；小波/AC-VMD 需要 ak-library
+export PYTHONPATH=$PWD:/path/to/ak-library
+
+# 四大板块全部跑一遍（约 6 秒，33 品种 × 9 算法）
+python3 -m chanlun.multiscale.monitor.algo_lib.demo
+
+# 只跑有色+黑色，指定算法
+python3 -m chanlun.multiscale.monitor.algo_lib.demo \
+    --sectors 有色,黑色 --algos 威科夫,小波,AC-VMD
+
+# 默认只在内存里算完打印，不落任何中间文件；
+# 确实需要留档时再显式指定：
+python3 -m chanlun.multiscale.monitor.algo_lib.demo \
+    --card-out /tmp/futures_15m_card.json \
+    --json-out /tmp/futures_15m_signals.json
+```
+
+## RPC
+
+```bash
+# 常驻服务（ThreadingTCPServer，请求内部再开进程池，互不阻塞）
+python3 -m chanlun.multiscale.monitor.algo_lib.rpc --host 127.0.0.1 --port 8817
+
+# 客户端
+python3 -m chanlun.multiscale.monitor.algo_lib.rpc --client --ping
+python3 -m chanlun.multiscale.monitor.algo_lib.rpc --client --filter --sectors 有色
+```
+
+协议与 8816 期货网络一致：UTF-8、一行一个 JSON、`ping/health/filter/quit/shutdown`，
+可用 `ALGO_RPC_TOKEN`（缺省回退 `HIMOM_TOKEN`）鉴权。后续可把 `filter` 类型并进 8816。
+
+## 卡片布局
+
+一张表：产品 | 算法 | 多空 | 级别 | 买卖点 | 依据。
+
+- 一个信号一行，产品在第一列；只列真正出了买卖点的算法，没信号不硬凑；
+- 同一品种的行相邻（多在前、空在后），用分隔线把品种隔开；
+- 多标绿、空标红；缠论买卖点区分买点价 / 卖点价；
+- 威科夫原始话术按日线写，喂 15m 时把「信号日 / 次日」换成「信号K线 / 下一根」。
+
+## 设计约束
+
+- 每个算法独立 try/except，单个算法失败不拖垮整轮；
+- 进程池按品种并行，整轮有总超时，超时只丢弃未完成品种；
+- 只读算法，不修改真源；路径可用 `TECHANLY_ROOT` / `DATAHUB_ROOT` / `XGB_MODEL_DIR` 覆盖；
+  在仓内运行时自动识别仓根，无需设置 `TECHANLY_ROOT`。
+
+## 尚未接线
+
+- 旧 `monitor/main.py` 的 5m 流水线仍在，但新统一路径只跑 15m；下一步应把实时通知切到
+  `algo_lib.runner.run_filter`，再停掉旧 5m 策略。
+- 卡片目前只落盘、不发送；接飞书前先用 dry-run 验证。
