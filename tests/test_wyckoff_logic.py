@@ -355,3 +355,36 @@ def test_detect_events_wyckoff_points():
     assert evs["AR"]["idx"] == 90 and evs["AR"]["price"] == 130
     assert evs["AR_FAIL"]["idx"] == 95 and evs["AR_FAIL"]["price"] == 105
     assert evs["AR_FAIL"]["origin"] == 110 and evs["AR_FAIL"]["origin_idx"] == 87
+
+
+def test_z120_starts_at_120_bars_not_250():
+    """z120 从第 120 根就必须有值，σ 地板缺失不能把整段打成空。
+
+    2026-12-08 修复回归：原实现 `np.maximum(s120, floor)` 在 floor=NaN（250 根之前）
+    时传播 NaN，120~249 根的 z120 全空 —— 一年期板块/概念指数（约 245 根）的
+    「双缩量」「首次爆量」两条吸筹判据因此永远不成立。
+    """
+    n = 249
+    rng = np.random.default_rng(11)
+    close = np.full(n, 100.0) + rng.normal(0, 0.8, n)
+    vol = 100 + rng.normal(0, 5, n)
+    d = pd.DataFrame({
+        "date": pd.bdate_range("2026-01-01", periods=n),
+        "open": close, "high": close + 1.0, "low": close - 1.0, "close": close,
+        "vol": vol, "amt": vol * 1e8,
+    })
+    ind = W.add_indicators(d)
+    assert ind["z120"].notna().sum() == n - 120      # 120..248 共 129 根
+    assert ind["z120"].first_valid_index() == 120
+    ind300 = W.add_indicators(pd.concat([d, d.tail(52)], ignore_index=True))
+    assert ind300["z120"].first_valid_index() == 120
+
+
+def test_invalidated_trade_is_not_reported_as_signal():
+    """作废的买卖点不再报「买点/卖点」，否则与 trade.text 的「作废」自相矛盾。"""
+    bad = W.analyse(_bars(after_low=77), "sector")   # 跌破信号日低点 → 作废
+    assert bad["trade"]["state"] == "作废"
+    assert bad["signal"] == "无"
+    assert "作废" in bad["signal_text"]
+    ok = W.analyse(_bars(after_low=81), "sector")
+    assert ok["signal"] == "买点"

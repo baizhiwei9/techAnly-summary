@@ -144,12 +144,14 @@ def add_indicators(bars_or_df) -> pd.DataFrame:
     v = _volume_series(d)
     d["_vol"] = v
 
-    # 长基准：120 日；σ 地板用 250 日标准差的一半。数据不足 250 根时不强行变 NaN，
-    # 否则一年期的板块数据会整段 z120 失效（规范里的已知陷阱，这里做了容错）。
+    # 长基准：120 日；σ 地板用 250 日标准差的一半 —— 地板缺失时直接用 120 日 σ。
+    # 这里必须用 np.fmax（忽略 NaN），不能用 np.maximum：后者遇 floor=NaN 会把 NaN
+    # 传播出去，把 120~249 根的 z120 整段打成空值，一年期板块/概念指数（约 245 根）
+    # 的「双缩量」「首次爆量」两条吸筹判据就全部失效（2026-12-08 修复）。
     m120 = v.rolling(120, min_periods=120).mean().shift(1)
     s120 = v.rolling(120, min_periods=120).std().shift(1)
     floor = v.rolling(250, min_periods=250).std().shift(1) * 0.5
-    s120 = np.maximum(s120, floor)
+    s120 = np.fmax(s120, floor)
     s120 = pd.Series(s120, index=d.index).replace(0, np.nan)
     d["z120"] = (v - m120) / s120
 
@@ -681,7 +683,10 @@ def analyse(bars_or_df, kind: str = "sector") -> dict:
                  last["close_pos"], last["new_low"], kind)
     trade = trade_plan(d, kind)
     out = dict(c)
-    out["signal"] = ("买点" if trade and trade.get("side") == "buy"
+    # 作废的买卖点不再报「买点/卖点」：结构已失效，与 trade.text 的「作废」打架。
+    _void = bool(trade and trade.get("state") == "作废")
+    out["signal"] = ("无" if _void else
+                     "买点" if trade and trade.get("side") == "buy"
                      else "卖点" if trade and trade.get("side") == "sell" else "无")
     out["signal_text"] = (trade or {}).get("text", "")
     out.update({

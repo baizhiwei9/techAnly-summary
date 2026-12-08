@@ -217,11 +217,11 @@ def plot_wyckoff(bars_or_df, name: str, kind: str, out: str, n_show: int = 160,
                  events=None, view_start: str | None = None,
                  detect_kwargs: dict | None = None) -> str:
     d = W._signals(W.add_indicators(bars_or_df), kind)
+    if len(d) < 30:
+        raise ValueError("日线不足 30 根")
     a = W.analyse(d, kind)
     # 因果扫描整段历史，得到每段真正触发的买卖点；后面只画落在视图内的。
     tps = W.scan_trade_points(d, kind=kind)
-    if len(d) < 30:
-        raise ValueError("日线不足 30 根")
     if view_start:
         view = d[d["date"] >= pd.Timestamp(str(view_start))]
         if len(view) < 30:
