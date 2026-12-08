@@ -10,6 +10,8 @@ requires-python = ">=3.10"
 dependencies = [
   "pandas>=1.5", "numpy>=1.23", "matplotlib>=3.6", "mplfinance>=0.12.9b7",
   "requests>=2.28", "akshare>=1.18", "tushare>=1.4.6", "Pillow>=9.0",
+  # analytics.qvar（分位数 VAR）需要
+  "statsmodels>=0.14",
 ]
 
 [project.optional-dependencies]
@@ -17,6 +19,8 @@ dependencies = [
 monitor = ["xgboost>=1.7"]
 # 小波多尺度策略（wavelet/）需要 PyWavelets；不装则 wavelet 相关模块不可用
 wavelet = ["PyWavelets>=1.4"]
+# charts.networks 的 Ricci 曲率 / 持久同调；纯连通性与 RMT 不需要这些
+networks = ["networkx>=3.0", "scipy>=1.9", "ripser>=0.6"]
 
 [project.urls]
 "AnchorStructor" = "https://github.com/baizhiwei9/AnchorStructor"
@@ -38,5 +42,5 @@ py-modules = ["_techanly_cli"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["chanlun*", "charts*", "topology*", "smc*", "wavelet*", "misc*", "strategies*", "wyckoff*"]
+include = ["chanlun*", "charts*", "topology*", "smc*", "wavelet*", "misc*", "strategies*", "wyckoff*", "analytics*"]
 namespaces = true
