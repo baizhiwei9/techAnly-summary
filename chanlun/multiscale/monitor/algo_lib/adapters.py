@@ -1,0 +1,364 @@
+"""算法适配器：把各算法库统一成 (bars, ctx) -> list[AlgoSignal]。
+
+约束：
+- 只读算法，不改原库；
+- 每个适配器独立异常，坏一个不影响其它；
+- 15m 为主周期；原本按日线/周线设计的窗口在适配器里按 15m 缩放。
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from .config import RECENT_BARS
+from .helpers import bars_to_frame, bars_to_indexed, fmt_num, last_bar_time, last_price
+from .types import AlgoSignal
+
+
+def _import_first(*paths: str):
+    """按顺序尝试导入：仓内包路径优先，兼容独立工作目录的扁平 import。"""
+    import importlib
+
+    last_error: Exception | None = None
+    for path in paths:
+        try:
+            return importlib.import_module(path)
+        except ImportError as exc:  # 只吞 ImportError，模块自身的错误照常抛出
+            last_error = exc
+    raise last_error  # type: ignore[misc]
+
+
+def _ctx(bars: list[dict], name: str, symbol: str, sector: str) -> dict:
+    return {
+        "name": name,
+        "symbol": symbol,
+        "sector": sector,
+        "timeframe": "15m",
+        "price": last_price(bars),
+        "bar_time": last_bar_time(bars),
+    }
+
+
+def _make(ctx: dict, algo: str, direction: str, reason: str,
+          age_bars: int = 0, extra: dict | None = None) -> AlgoSignal:
+    return AlgoSignal(
+        symbol=ctx["symbol"], name=ctx["name"], sector=ctx["sector"],
+        timeframe=ctx["timeframe"], direction=direction, algo=algo,
+        price=ctx["price"], reason=reason, age_bars=age_bars,
+        bar_time=ctx["bar_time"], extra=extra or {},
+    )
+
+
+# ---------------------------------------------------------------- 威科夫
+def wyckoff(bars, ctx):
+    from wyckoff import logic as W
+
+    df = bars_to_frame(bars, date_col="date")
+    if df.empty or len(df) < 251:
+        return []
+    r = W.analyse(df, kind="sector")
+    sig = r.get("signal")
+    if sig == "买点":
+        direction = "多"
+    elif sig == "卖点":
+        direction = "空"
+    else:
+        return []
+    trade = r.get("trade") or {}
+    state = trade.get("state") or ""
+    point = "吸筹买点" if sig == "买点" else "派发卖点"
+    reason = (f"{point}（{state}） z60={fmt_num(r.get('z60'))} "
+              f"pos120={fmt_num(r.get('pos120'), 0)}% "
+              f"z_thr={fmt_num(r.get('z_thr'), 1)}")
+    return [_make(ctx, "威科夫", direction, reason,
+                  age_bars=int(trade.get("age") or 0),
+                  extra={
+                      "point": point,
+                      "state": state,
+                      "tag": r.get("tag"),
+                      "regime": r.get("regime"),
+                      "z60": r.get("z60"),
+                      "pos120": r.get("pos120"),
+                      "z_thr": r.get("z_thr"),
+                      "trigger": trade.get("trigger"),
+                      "stop": trade.get("stop"),
+                      "signal_date": trade.get("signal_date"),
+                      "signal_text": r.get("signal_text", ""),
+                  })]
+
+
+# ---------------------------------------------------------------- 小波 v5
+def wavelet(bars, ctx):
+    # 算法真源已迁到 aklib，本仓只保留薄适配层（wavelet/aklib_bridge.py）
+    from wavelet import aklib_bridge as V5
+
+    df = bars_to_indexed(bars)
+    if len(df) < 200:
+        return []
+    # 15m 数据只有约 1000 根、约 10 周：周线窗口从 30 缩放为 6。
+    r = V5.build_sig_futures_v5(
+        df, atr_mult=2.0, exit_ma=40, confirm_days=2,
+        wt_w=100, level=3, weekly_w=6,
+    )
+    sig = np.asarray(r.get("sig"), dtype=float)
+    if len(sig) == 0:
+        return []
+    cur = np.sign(sig[-1])
+    if cur == 0:
+        return []
+    direction = "多" if cur > 0 else "空"
+    point = "多头信号" if direction == "多" else "空头信号"
+    j = len(sig) - 1
+    while j - 1 >= 0 and np.sign(sig[j - 1]) == cur:
+        j -= 1
+    age = len(sig) - 1 - j
+    stops = np.asarray(r.get("stop_price"), dtype=float)
+    stop_val = float(stops[-1]) if len(stops) else float("nan")
+    if not np.isfinite(stop_val) or stop_val <= 0:
+        stop_val = None
+    reason = f"{point} sig={sig[-1]:+.2f} 已持仓{age}根"
+    if stop_val:
+        reason += f" 止损{fmt_num(stop_val)}"
+    return [_make(ctx, "小波", direction, reason,
+                  age_bars=age,
+                  extra={"point": point, "signal_value": float(sig[-1]),
+                         "stop": stop_val})]
+
+
+# ---------------------------------------------------------------- AC-VMD
+def acvmd(bars, ctx):
+    from wavelet import aklib_bridge as A
+
+    df = bars_to_frame(bars, date_col="dt")
+    if len(df) < 65:
+        return []
+    r = A.layer(df)
+    view = r.get("view")
+    regime = r.get("regime")
+    k = r.get("k")
+    # 原库把 regime=bad 一律记为空（含义是"没有做多 edge"），
+    # 放进交易卡片会变成大面积假做空；这里只保留真正可交易的：
+    #   多 = good 趋势 + VMD 上行；空 = good 趋势 + VMD 下行。
+    if view == "多":
+        direction = "多"
+    elif view == "空" and regime == "good" and k is not None and float(k) < 0:
+        direction = "空"
+    else:
+        return []
+    point = "多头趋势" if direction == "多" else "空头趋势"
+    reason = (f"{point} {r.get('reason', '')} "
+              f"ac1={fmt_num(r.get('ac1'), 2)} k={fmt_num(k, 2)}")
+    return [_make(ctx, "AC-VMD", direction, reason.strip(),
+                  extra={
+                      "point": point,
+                      "regime": regime,
+                      "ac1": r.get("ac1"),
+                      "k": k,
+                      "close": r.get("close"),
+                      "ma40": r.get("ma40"),
+                      "ma40_slope": r.get("ma40_slope"),
+                  })]
+
+
+# ---------------------------------------------------------------- 缠论分型
+def chanlun_fractal(bars, ctx):
+    CF = _import_first(
+        "chanlun.multiscale.Strategy.chanlun_fractal_Strategy",
+        "Strategy.chanlun_fractal_Strategy",
+    )
+
+    sigs = CF.analyze_symbol(bars, min_bars=50, tf_id="15m", use_gates=False)
+    recent = [s for s in (sigs or []) if int(s.get("age", 10 ** 6)) <= RECENT_BARS]
+    if not recent:
+        return []
+    s = recent[-1]
+    kind = str(s.get("kind", ""))
+    direction = "多" if kind.startswith("B") else "空" if kind.startswith("S") else ""
+    if not direction:
+        return []
+    kind_cn = {"B1": "一买", "B2": "二买", "B3": "三买",
+               "S1": "一卖", "S2": "二卖", "S3": "三卖"}.get(kind, kind)
+    reason = (f"{kind_cn}({kind})@{fmt_num(s.get('price'))} "
+              f"止损{fmt_num(s.get('stop_loss'))} {s.get('age')}根前")
+    return [_make(ctx, "缠论分型", direction, reason,
+                  age_bars=int(s.get("age") or 0),
+                  extra={
+                      "point": f"{kind_cn}({kind})",
+                      "kind": kind,
+                      "kind_cn": kind_cn,
+                      "signal_price": s.get("price"),
+                      "stop_loss": s.get("stop_loss"),
+                      "dt": s.get("dt"),
+                  })]
+
+
+# ---------------------------------------------------------------- 缠论均线
+def chanlun_ma(bars, ctx):
+    ChanlunStrategy = _import_first(
+        "chanlun.multiscale.monitor.strategy_chanlun", "strategy_chanlun"
+    ).ChanlunStrategy
+
+    if len(bars) < 100:
+        return []
+    r = ChanlunStrategy().analyze(bars) or {}
+    sig = r.get("signal")
+    if sig == "买入":
+        direction = "多"
+    elif sig == "卖出":
+        direction = "空"
+    else:
+        return []
+    signal_type = r.get("signal_type", "")
+    return [_make(ctx, "缠论均线", direction,
+                  f"{sig} {signal_type}".strip(),
+                  extra={"point": sig, "signal_type": signal_type,
+                         "cycle_active": (r.get("details") or {}).get("cycle_active")})]
+
+
+# ---------------------------------------------------------------- 三重滤网（15m）
+def triple_filter(bars, ctx):
+    TripleScreenStrategy = _import_first(
+        "chanlun.multiscale.monitor.strategy_triple_screen", "strategy_triple_screen"
+    ).TripleScreenStrategy
+
+    if len(bars) < 320:
+        return []
+    r = TripleScreenStrategy().analyze(bars) or {}
+    sig = r.get("signal")
+    if sig == "买入":
+        direction = "多"
+    elif sig in ("卖出", "做空"):
+        direction = "空"
+    else:
+        return []
+    details = r.get("details") or {}
+    signal_type = r.get("signal_type", "")
+    point = "做多" if direction == "多" else "做空"
+    return [_make(ctx, "三重滤网", direction,
+                  f"{point} {signal_type}".strip(),
+                  extra={
+                      "point": point,
+                      "signal_type": signal_type,
+                      "ma80_strength": details.get("ma80_strength"),
+                      "position_advice": r.get("position_advice"),
+                      "ma40": details.get("ma40"),
+                      "ma160": details.get("ma160"),
+                      "dif": details.get("dif"),
+                      "dea": details.get("dea"),
+                  })]
+
+
+# ---------------------------------------------------------------- 顾比
+def gubi(bars, ctx):
+    GubiStrategy = _import_first(
+        "chanlun.multiscale.monitor.strategy_gubi", "strategy_gubi"
+    ).GubiStrategy
+
+    if len(bars) < 200:
+        return []
+    r = GubiStrategy().analyze(bars) or {}
+    sig = r.get("signal")
+    if sig == "买入":
+        direction = "多"
+    elif sig == "卖出":
+        direction = "空"
+    else:
+        return []
+    signal_type = r.get("signal_type", "")
+    return [_make(ctx, "顾比", direction,
+                  f"{sig} {signal_type}".strip(),
+                  extra={"point": sig, "signal_type": signal_type})]
+
+
+# ---------------------------------------------------------------- tsdiff
+def tsdiff(bars, ctx):
+    TSDiffStrategy = _import_first(
+        "chanlun.multiscale.monitor.strategy_tsdiff", "strategy_tsdiff"
+    ).TSDiffStrategy
+
+    if len(bars) < 100:
+        return []
+    out = TSDiffStrategy().check_signal(bars, None)
+    if not out:
+        return []
+    sig, signal_type, _details = (list(out) + [None, None, None])[:3]
+    signal_type = str(signal_type or "")
+    if sig == "买入":
+        direction = "空" if "做空" in signal_type else "多"
+    elif sig == "卖出":
+        direction = "空"
+    else:
+        return []
+    return [_make(ctx, "tsdiff", direction, f"{sig} {signal_type}".strip(),
+                  extra={"point": sig, "signal_type": signal_type})]
+
+
+# ---------------------------------------------------------------- XGBoost
+def xgboost_futures(bars, ctx):
+    """只对 /root/Desktop/xgboost_models 里有模型的品种生效（目前有色 4 个）。"""
+    import os
+    import pickle
+
+    from pathlib import Path
+
+    model_dir = Path(os.environ.get("XGB_MODEL_DIR", "/root/Desktop/xgboost_models"))
+    model_path = model_dir / f"{ctx['symbol']}_model.pkl"
+    if not model_path.exists():
+        return []
+    if len(bars) < 200:
+        return []
+
+    with open(model_path, "rb") as f:
+        model = pickle.load(f)
+
+    df = pd.DataFrame(bars)
+    feature_cols = ["open", "high", "low", "close", "volume"]
+    seq_len = 40
+    seq = df[feature_cols].iloc[-seq_len:]
+    feat = np.concatenate([
+        seq.mean().values, seq.std().values, seq.iloc[-1].values, [seq_len]
+    ]).reshape(1, -1)
+    proba = float(model.predict_proba(feat)[0, 1])
+
+    closes = pd.to_numeric(df["close"], errors="coerce").values
+    ma40 = pd.Series(closes).ewm(span=40, adjust=False).mean().iloc[-1]
+    ma160 = pd.Series(closes).ewm(span=160, adjust=False).mean().iloc[-1]
+
+    if proba > 0.7 and ma40 > ma160:
+        direction = "多"
+    elif proba < 0.3 and ma40 < ma160:
+        direction = "空"
+    else:
+        return []
+    point = "多头模型" if direction == "多" else "空头模型"
+    return [_make(ctx, "XGBoost", direction,
+                  f"{point} {'涨' if direction == '多' else '跌'}概率={proba:.1%} "
+                  f"MA40{'＞' if ma40 > ma160 else '＜'}MA160",
+                  extra={"point": point, "proba": proba,
+                         "ma40": float(ma40), "ma160": float(ma160)})]
+
+
+ALGORITHMS: dict[str, callable] = {
+    "威科夫": wyckoff,
+    "小波": wavelet,
+    "AC-VMD": acvmd,
+    "缠论分型": chanlun_fractal,
+    "缠论均线": chanlun_ma,
+    "三重滤网": triple_filter,
+    "顾比": gubi,
+    "tsdiff": tsdiff,
+    "XGBoost": xgboost_futures,
+}
+
+
+def run_one(algo: str, bars: list[dict], symbol: str, name: str, sector: str):
+    """进程池入口：跑单个 (品种, 算法)。返回 signal dict 或错误文本。"""
+    fn = ALGORITHMS.get(algo)
+    if fn is None:
+        return algo, "unknown", []
+    ctx = _ctx(bars, name, symbol, sector)
+    try:
+        sigs = fn(bars, ctx) or []
+        return algo, None, [s.to_dict() for s in sigs]
+    except Exception as exc:  # 算法失败只记录，不影响整轮
+        return algo, f"{type(exc).__name__}: {exc}", []

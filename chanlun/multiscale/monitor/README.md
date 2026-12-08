@@ -23,6 +23,7 @@ monitor/
 │   ├── tsdiff_strategy.py
 │   └── xgboost_futures_Strategy.py
 ├── commodity_spread_scanner/     # 价差回归（日线）
+├── algo_lib/                     # 15m 统一算法库（9 算法 → 品种级交易卡片；尚未接线）
 ├── run_monitor.sh                # 部署启动脚本
 ├── watchdog.sh                   # 交易时段看门狗（cron 每 5 分钟）
 └── env.example.sh                # 环境变量样例（不含真实凭据）
