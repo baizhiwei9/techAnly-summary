@@ -19,6 +19,7 @@ __all__ = [
     "chan_bottom_strength",
     "diagnose",
     "layer",
+    "to_symbol",
 ]
 
 _MODULES = {
@@ -29,6 +30,7 @@ _MODULES = {
     "backtest_futures_v5": "aklib.wavelet.strategies.wavelet_futures_v5",
     "diagnose": "aklib.wavelet.vol",
     "layer": "aklib.wavelet.acvmd",
+    "to_symbol": "aklib.wavelet.acvmd",
 }
 _CACHE = {}
 _HINT = (
