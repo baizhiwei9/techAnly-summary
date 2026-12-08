@@ -42,9 +42,10 @@ TREES = [
     "chanlun",          # ① 缠论（fractal 分型版 / ma 均线版 / multiscale 回测工程）
     "smc",              # ② SMC + VWAP 六轨 + 模拟交易引擎
     "wavelet",          # ③ 小波
-    "misc",             # ④ 其余全部：core/engine/strategies/tools/examples/compare
+    "wyckoff",          # ④ 威科夫量能 z 分数（算法唯一实现）
+    "misc",             # ⑤ 其余全部：core/engine/strategies/tools/examples/compare
 ]
-# skills/ 两个技能文档：OpenClaw 技能发现要求放顶层，仓库里也一起带上（不进 TREES 遍历，单独走 FILES）
+# skills/ 技能文档：OpenClaw 技能发现要求放顶层，仓库里也一起带上（不进 TREES 遍历，单独走 FILES）
 # 目录里明确不要的（别的项目 / 大文件 / 缓存）
 TREE_SKIP_DIRS = {"__pycache__", "cache", "kc50_dynamics", "vendor"}
 # 产出型目录（跑出来的图/日志，不入库）
@@ -80,6 +81,7 @@ FILES = [
     "misc/examples/sample_report_中证500.txt",
     "skills/tech-summary/SKILL.md",
     "skills/chan-ma-trend/SKILL.md",
+    "skills/wyckoff/SKILL.md",
 ]
 # 发布工具自身（已剥掉本机路径的公开版）
 PUBLISH_TOOLS = {

@@ -125,7 +125,7 @@ python3 misc/strategies/run_level.py --target 600519 --level week   # 周线（�
 | SMC | ✅ | ✅ | ✅ | ✅ | `smc/smc_core.py` / `misc/strategies/run_level.py` |
 | VWAP 六轨 | ✅ | ✅ | ✅ | ✅ | `smc/smc_core.py` / `misc/strategies/run_level.py` |
 | 小波·多尺度 | ❌ | ⚠️停用 | ✅ | ✅（过滤） | `wavelet/` |
-| 威科夫吸筹 | 盘中（过滤层周/日） | — | ✅ | ✅（过滤） | `misc/engine/wyckoff_buypoint_v2.py` |
+| 威科夫吸筹 | 盘中（过滤层周/日） | — | ✅ | ✅（过滤） | `wyckoff/logic.py`（算法）/ `charts/wyckoff.py`（图）/ `misc/engine/wyckoff_buypoint_v2.py`（买点层） |
 
 > 完整说明与「为什么小波不套 15 分钟」见 **[strategies/README.md](strategies/README.md)**。
 
@@ -526,9 +526,9 @@ python3 chanlun/ma/mad_layer.py --pool 沪深300,中证500,科创50,创业板
 
 ## 八、目录结构
 
-> **2026-11-12 目录定稿**：仓库顶层只留 4 类代码目录 ——
-> **`chanlun/`（缠论）+ `smc/` + `wavelet/`（小波）+ `misc/`（其余全部）**，外加 `skills/` 技能文档。
-> 没有 `bin/`：那是本机 cron 用的兼容壳，属部署环境，不进仓库。
+> **2026-11-12 目录定稿，2026-12-08 增补威科夫**：仓库顶层代码目录 ——
+> **`chanlun/`（缠论）+ `smc/` + `wavelet/`（小波）+ `wyckoff/`（威科夫）+ `misc/`（其余全部）**，
+> 外加 `skills/` 技能文档。没有 `bin/`：那是本机 cron 用的兼容壳，属部署环境，不进仓库。
 
 ```
 chanlun/                    ① 缠论（一套几何，三个口径分目录）
@@ -557,7 +557,12 @@ wavelet/                    ③ 小波
   strategies/               各版本策略（portfolio_v4 / futures_v5 / structure v1-v3 …）
   run_monitor.sh            crontab 包装脚本
 
-misc/                       ④ 其余全部（杂项）
+wyckoff/                    ④ 威科夫（量能 z 分数 · 买卖点）
+  logic.py                  **算法唯一实现**（pos120 / z60 / z120 → 信号 / 关键点 / 买卖点）
+  __init__.py               公开 API 导出
+                            （画图在 charts/wyckoff.py，使用说明在 skills/wyckoff/SKILL.md）
+
+misc/                       ⑤ 其余全部（杂项）
   core/                     ── 共享底层（谁都用）
     datahub.py              日线三级灾备（akshare → tushare → 网页）
     minute_hub.py           60m 分钟线（index / stock 两种 kind）
@@ -584,13 +589,13 @@ misc/                       ④ 其余全部（杂项）
   charts/                   ── **唯一画图入口**（2026-11-14 新增）
     run.py                  统一 CLI：--list 列表 / <图名> 后原脚本参数原样透传
     registry.py             画图登记表（chan-fractal / chan-ma / buypoint / simple /
-                            topology-spd / topology-terrain / topology-manifold）
+                            wyckoff / topology-spd / topology-terrain / topology-manifold）
     README.md               为什么有它 + 怎么用 + 新图往哪登记
   examples/                 真实样板产物（报告 txt + 两张样板图）
   compare/                  笔/中枢引擎对比图与说明（仅 4 个文件）
 
 skills/                     技能文档（OpenClaw 技能发现要求放顶层）
-                            tech-summary/ · chan-ma-trend/
+                            tech-summary/ · chan-ma-trend/ · wyckoff/
 ```
 
 ### 本机部署的可选兼容层（不属于本仓库）
