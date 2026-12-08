@@ -67,6 +67,8 @@ def test_spillover_diagnostics_degrades_gracefully():
 
 
 def test_market_network_diagnostics():
+    # 静态 GFEVD 已迁到私有 aklib；公开 CI 无该依赖时跳过。
+    pytest.importorskip("aklib.matrix")
     rng = np.random.default_rng(9)
     n_obs, k = 180, 5
     f = rng.normal(0, 0.01, (n_obs, 1))

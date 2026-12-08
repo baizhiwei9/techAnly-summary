@@ -9,6 +9,7 @@ statsmodels 缺失时 qvar 相关测试自动 skip。
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 
@@ -34,6 +35,11 @@ from analytics.qvar import (  # noqa: E402
     fit_qvar_connectedness,
 )
 
+# qvar / pairs 复用已迁到 aklib 的连通性算子。
+needs_aklib = pytest.mark.skipif(
+    importlib.util.find_spec("aklib") is None, reason="需要私有 aklib"
+)
+
 
 def _panel(T=600, k=3, seed=9) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
@@ -49,6 +55,7 @@ def _panel(T=600, k=3, seed=9) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- qvar
 
+@needs_aklib
 def test_qvar_quantiles_and_snapshot_api():
     df = _panel()
     cfg = QVARConfig(quantiles=(0.05, 0.5, 0.95))
@@ -66,6 +73,7 @@ def test_qvar_quantiles_and_snapshot_api():
     assert set(d["quantiles"]) == {"0.05", "0.5", "0.95"}
 
 
+@needs_aklib
 def test_qvar_rejects_bad_quantile():
     with pytest.raises(ValueError):
         fit_qvar_connectedness(_panel(), config=QVARConfig(quantiles=(1.2,)))
@@ -122,6 +130,7 @@ def test_safe_float():
 
 # ---------------------------------------------------------------- pairs
 
+@needs_aklib
 def test_pairwise_connectedness():
     df = _panel()
     out = pairwise_connectedness(df, [("a", "b"), ("a", "c")])
@@ -131,6 +140,7 @@ def test_pairwise_connectedness():
     assert np.allclose(out["net_a"], -out["net_b"])
 
 
+@needs_aklib
 def test_pairwise_missing_column():
     with pytest.raises(KeyError):
         pairwise_connectedness(_panel(), [("a", "zzz")])

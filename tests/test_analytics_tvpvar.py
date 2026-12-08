@@ -16,6 +16,9 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# 连通性算子已迁到私有 aklib；公开 CI 无该依赖时整组跳过。
+pytest.importorskip("aklib.matrix")
+
 from analytics.tvpvar import (  # noqa: E402
     TVPVARConfig,
     fit_tvpvar_connectedness,
