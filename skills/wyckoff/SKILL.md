@@ -1,6 +1,6 @@
 ---
 name: "wyckoff"
-description: "威科夫结构分析：量能 z 分数判吸筹/派发 + 可执行买卖点（信号日低=失效价、高=确认价），出 K线/成交量/z分数三层图"
+description: "威科夫结构分析（任意指数/个股/行业）：量能 z 分数判吸筹/派发 + 可执行买卖点（信号日低=失效价、高=确认价），出 K线/成交量/z分数三层图，也可只回文本"
 ---
 
 # 威科夫 · 量能 z 分数 + 买卖点
@@ -69,6 +69,23 @@ description: "威科夫结构分析：量能 z 分数判吸筹/派发 + 可执�
 ---
 
 ## 三、用法
+
+> 命令都在 **techAnly-summary 仓库根**执行（算法/画图/取数都在那个库）。
+> 技能副本里的 `scripts/analyze.py` 只是薄转发：先 `export TECHANLY_ROOT=/path/to/techAnly-summary`，
+> 再把参数原样交给 `charts.wyckoff_chart`。
+
+### 一键分析某个指数（技能入口）
+
+```bash
+# 只出文本：吸筹/派发判定 + 当前买卖计划（信号日/失效价/确认价）
+python3 skills/wyckoff/scripts/analyze.py --target 上证50 --kind index --text --no-chart
+
+# 指数出图 + 文本
+python3 skills/wyckoff/scripts/analyze.py --target 中证500 --kind index --out /tmp/zs500.png
+
+# 个股默认按 stock 阈值（1.8σ）；--kind auto 会按代码/名称自动判
+python3 skills/wyckoff/scripts/analyze.py --target 300308.SZ
+```
 
 ### 出图（日线）
 
