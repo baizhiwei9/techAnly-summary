@@ -47,9 +47,11 @@ python3 -m chanlun.multiscale.monitor.algo_lib.demo
 python3 -m chanlun.multiscale.monitor.algo_lib.demo \
     --sectors 有色,黑色 --algos 威科夫,小波,AC-VMD
 
-# 产物
-#   /tmp/futures_15m_card.json     飞书交互卡片 JSON
-#   /tmp/futures_15m_signals.json  原始信号 + 错误明细
+# 默认只在内存里算完打印，不落任何中间文件；
+# 确实需要留档时再显式指定：
+python3 -m chanlun.multiscale.monitor.algo_lib.demo \
+    --card-out /tmp/futures_15m_card.json \
+    --json-out /tmp/futures_15m_signals.json
 ```
 
 ## RPC

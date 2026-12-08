@@ -5,7 +5,8 @@
     python3 -m chanlun.multiscale.monitor.algo_lib.demo --sectors 有色,黑色  # 指定板块
     python3 -m chanlun.multiscale.monitor.algo_lib.demo --algos 威科夫,小波  # 指定算法
 
-默认只打印并保存卡片 JSON，不发送飞书。
+默认只在内存里算完直接打印，不落任何中间文件、不发送飞书；
+需要保留结果时显式传 --card-out / --json-out。
 """
 from __future__ import annotations
 
@@ -29,8 +30,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="逗号分隔算法名，默认全部")
     parser.add_argument("--workers", type=int, default=8, help="进程池大小")
     parser.add_argument("--timeout", type=float, default=90.0, help="整轮超时秒数")
-    parser.add_argument("--card-out", default="/tmp/futures_15m_card.json")
-    parser.add_argument("--json-out", default="/tmp/futures_15m_signals.json")
+    parser.add_argument("--card-out", default=None,
+                        help="可选：把飞书卡片 JSON 落盘到该路径")
+    parser.add_argument("--json-out", default=None,
+                        help="可选：把原始信号 JSON 落盘到该路径")
     parser.add_argument("--quiet", action="store_true", help="只输出 Markdown")
     args = parser.parse_args(argv)
 
@@ -60,21 +63,25 @@ def main(argv: list[str] | None = None) -> int:
         for e in (fetch_errors + result["errors"])[:10]:
             print(f"  - {e}")
 
-    Path(args.card_out).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.card_out).write_text(
-        json.dumps(build_feishu_card(signals, stats, bar_time),
-                   ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    Path(args.json_out).write_text(
-        json.dumps({"bar_time": bar_time, "stats": stats, "signals": signals,
-                    "fetch_errors": fetch_errors, "errors": result["errors"]},
-                   ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    if not args.quiet:
-        print(f"\n卡片 JSON: {args.card_out}")
-        print(f"信号 JSON: {args.json_out}")
+    if args.card_out:
+        Path(args.card_out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.card_out).write_text(
+            json.dumps(build_feishu_card(signals, stats, bar_time),
+                       ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        if not args.quiet:
+            print(f"\n卡片 JSON: {args.card_out}")
+    if args.json_out:
+        Path(args.json_out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.json_out).write_text(
+            json.dumps({"bar_time": bar_time, "stats": stats, "signals": signals,
+                        "fetch_errors": fetch_errors, "errors": result["errors"]},
+                       ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        if not args.quiet:
+            print(f"信号 JSON: {args.json_out}")
     return 0
 
 

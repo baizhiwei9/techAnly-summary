@@ -89,8 +89,11 @@ def wyckoff(bars, ctx):
 
 # ---------------------------------------------------------------- 小波 v5
 def wavelet(bars, ctx):
-    # 算法真源已迁到 aklib，本仓只保留薄适配层（wavelet/aklib_bridge.py）
-    from wavelet import aklib_bridge as V5
+    # 算法真源已迁到 aklib，本仓只保留薄适配层（wavelet/aklib_bridge.py）；
+    # 兼容尚未切到 aklib 的旧工作目录。
+    V5 = _import_first(
+        "wavelet.aklib_bridge", "wavelet.strategies.wavelet_futures_v5"
+    )
 
     df = bars_to_indexed(bars)
     if len(df) < 200:
@@ -127,7 +130,7 @@ def wavelet(bars, ctx):
 
 # ---------------------------------------------------------------- AC-VMD
 def acvmd(bars, ctx):
-    from wavelet import aklib_bridge as A
+    A = _import_first("wavelet.aklib_bridge", "wavelet.acvmd_layer")
 
     df = bars_to_frame(bars, date_col="dt")
     if len(df) < 65:
