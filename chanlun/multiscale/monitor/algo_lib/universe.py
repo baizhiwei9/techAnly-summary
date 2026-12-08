@@ -46,6 +46,9 @@ SECTORS: dict[str, list[tuple[str, str]]] = {
         ("UR0", "尿素"),
         ("PX0", "对二甲苯"),
     ],
+    "能源": [
+        ("SC0", "原油"),
+    ],
 }
 
 SECTOR_ORDER = list(SECTORS)
