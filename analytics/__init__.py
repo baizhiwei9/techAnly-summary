@@ -17,7 +17,6 @@
 - :mod:`analytics.signals`       滚动 z 分数 / 分位 / 带宽跳变等通用信号
 - :mod:`analytics.pairs`         成对（bivariate）连通性验证
 - :mod:`analytics.intraday`      日内/日线技术状态快照（缠论结构 × 小波多尺度）
-- :mod:`analytics.intraday_network` 15 分钟横截面高阶矩风险溢出网络（TCI/TO-FROM-NET/机会）
 
 快速开始
 --------
@@ -69,14 +68,6 @@ from .intraday import (
     technical_snapshot,
     wavelet_snapshot,
 )
-from .intraday_network import (
-    IntradayNetworkConfig,
-    analyze_cross_section,
-    bars_to_prices,
-    summary_text,
-    to_jsonable,
-    update_tci_history,
-)
 
 __all__ = [
     "__version__",
@@ -96,7 +87,4 @@ __all__ = [
     "pairwise_connectedness",
     # intraday technical state
     "chan_snapshot", "wavelet_snapshot", "technical_snapshot",
-    # intraday higher-moment network
-    "IntradayNetworkConfig", "analyze_cross_section", "bars_to_prices",
-    "summary_text", "to_jsonable", "update_tci_history",
 ]
