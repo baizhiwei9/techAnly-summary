@@ -12,17 +12,20 @@
   charts.topology       SPD 流形图（plot_spd / plot_phase / plot_multi）
   charts.terrain        黎曼流形地形图（build）
   charts.compare        笔/分型 引擎差异对比图（draw_engine_compare）
+  charts.wyckoff        威科夫三层图（K线+关键点 / 成交量 / z 分数；标已触发买卖点）
 
 统一入口（惰性导入，避免 import charts 时把 mplfinance/ripser/chan_smc_index 全拉起来）：
 
     from charts import draw_chan_fractal, draw_compare, draw_chan_ma, draw_chan_vwap
     from charts import draw_buypoint_chart, draw_stock_grid
     from charts import plot_spd, plot_phase, plot_multi, draw_terrain
+    from charts import draw_wyckoff
 
 原有入口文件（chanlun/fractal/chan_chart.py 等）保留为转发 shim，旧 import 全部照常可用。
 
 几何/指标计算不在这里：chan_geometry 的底层在 chanlun/fractal/chan_smc_index.py，
-SPD 数值在 topology/spd.py；本目录只收「画图」。
+威科夫的量能 z 分数与买卖点判定在 wyckoff/logic.py，SPD 数值在 topology/spd.py；
+本目录只收「画图」。
 """
 
 __version__ = "0.1.0"
@@ -52,11 +55,14 @@ _LAZY = {
     "draw_engine_compare": ("compare", "main"),
     # trend_panel（五大宽基趋势面板）
     "build_trend_panel": ("trend_panel", "build"),
+    # wyckoff（威科夫三层图；算法在 wyckoff/logic.py）
+    "plot_wyckoff": ("wyckoff", "plot_wyckoff"),
+    "draw_wyckoff": ("wyckoff", "draw"),
 }
 
 __all__ = list(_LAZY.keys()) + [
     "chan_fractal", "chan_vwap", "chan_ma", "buypoint",
-    "topology", "terrain", "compare", "common", "trend_panel",
+    "topology", "terrain", "compare", "common", "trend_panel", "wyckoff",
 ]
 
 
