@@ -5,7 +5,7 @@
 #   export WAVELET_FEISHU_CHAT_ID=oc_xxxxxxxx
 #   export LARKSUITE_CLI_CONFIG_DIR=/path/to/.feishu_cli
 #
-# 交易逻辑全部来自本仓库 wavelet.strategies；调用方不要再复制 strategies/ 副本。
+# 小波算法真源在私有库 aklib.wavelet；本仓库只保留薄适配 wavelet/aklib_bridge.py。
 
 export LARKSUITE_CLI_CONFIG_DIR="${LARKSUITE_CLI_CONFIG_DIR:-$HOME/.feishu_cli}"
 export LARKSUITE_CLI_DATA_DIR="${LARKSUITE_CLI_DATA_DIR:-$LARKSUITE_CLI_CONFIG_DIR}"

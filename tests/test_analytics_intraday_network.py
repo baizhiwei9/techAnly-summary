@@ -9,6 +9,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+# 高阶矩/连通性算子已迁到私有 aklib；公开 CI 无该依赖时整组跳过。
+pytest.importorskip("aklib.matrix")
+
 from analytics.intraday_network import (
     IntradayNetworkConfig,
     analyze_cross_section,

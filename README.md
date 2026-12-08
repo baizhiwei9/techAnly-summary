@@ -554,7 +554,7 @@ smc/                        ② SMC + VWAP 六轨 + 模拟交易引擎
 wavelet/                    ③ 小波
   acvmd_layer.py            AC1-VMD 趋势层（独立模块，不挂主报告）
   signal_monitor.py         实盘信号监控（ETF + 期货）
-  strategies/               各版本策略（portfolio_v4 / futures_v5 / structure v1-v3 …）
+  aklib_bridge.py           小波算法薄适配（真源在私有库 aklib.wavelet）
   run_monitor.sh            crontab 包装脚本
 
 wyckoff/                    ④ 威科夫（量能 z 分数 · 买卖点）

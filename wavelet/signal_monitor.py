@@ -17,9 +17,7 @@ import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
 
-from wavelet.strategies.wavelet_portfolio_v4 import build_sig_single, causal_wt, chan_bottom_strength
-from wavelet.strategies.wavelet_futures_v5 import build_sig_futures_v5, backtest_futures_v5
-# 1h级别已停用: from wavelet_futures_1h import build_sig_futures_1h
+from wavelet import aklib_bridge as ak
 
 # ===== 配置 =====
 # 飞书群 ID 只走环境变量，公开库不放真实 chat_id（部署机在 crontab/env 里配置）
@@ -31,7 +29,7 @@ os.makedirs(STATE_DIR, exist_ok=True)
 
 # ────────────────────── 取数统一（2026-11-13）──────────────────────
 # 大佬定：「技术分析这个玩意你不要自己取数了，就用 DataHub 来取数」。
-# 本模块 ETF 日线走 data_hub `etf_daily`；期货（日线/1h）data_hub 没有 → 保留原 akshare。
+# 本模块 ETF 日线走 data_hub `etf_daily`；期货（日线）data_hub 没有 → 保留原 akshare。
 # 硬约束：data_hub 只读；失败一律降级老链路，算法一行不改。
 try:
     import misc.core.dh_bridge as _DHB
@@ -200,45 +198,6 @@ def fetch_futures_data(symbol='AG', days=800):
     raise RuntimeError(f'无法获取{symbol}期货数据')
 
 
-def fetch_futures_1h_data(symbol='AG', days=200):
-    """获取期货1小时K线
-
-    取数（2026-11-14 补齐）：**data_hub `minute_bar(kind="fut")`** 优先 → AKShare 兜底
-    """
-    local_file = os.path.join(DATA_DIR, f'futures_{symbol}_1h.parquet')
-
-    # ① data_hub 期货分钟（data_hub 2026-11-14 修了 IF0→shif0 的归一 bug）
-    if _DHB is not None:
-        try:
-            d = _DHB.minute_bar(f'{symbol}0', '60', 1500, 'fut')
-            if d is not None and len(d) > 100:
-                dd = d.set_index('dt')[['open', 'high', 'low', 'close', 'volume']].sort_index()
-                dd.to_parquet(local_file)
-                print(f'  [INFO] {symbol} 1h ← data_hub minute_bar rows={len(dd)}')
-                return dd
-        except Exception as e:
-            print(f'  [WARN] data_hub 1h {symbol} 失败({str(e)[:50]}) → 降级 AKShare')
-
-    # AKShare 拉取1小时数据
-    try:
-        import akshare as ak
-        df = ak.futures_zh_minute_sina(symbol=f'{symbol}0', period='60')
-        if df is not None and len(df) > 0:
-            df.index = pd.to_datetime(df['datetime'])
-            df = df[['open', 'high', 'low', 'close', 'volume']].sort_index()
-            df.to_parquet(local_file)
-            return df
-    except Exception as e:
-        print(f'  [WARN] AKShare拉取{symbol} 1h数据失败: {e}')
-
-    if os.path.exists(local_file):
-        df = pd.read_parquet(local_file)
-        print(f'  [INFO] 使用本地1h缓存，最新到 {df.index[-1]}')
-        return df
-
-    raise RuntimeError(f'无法获取{symbol} 1h数据')
-
-
 # ===== 信号检测 =====
 def detect_etf_signals(df, params, code, name):
     """检测ETF信号变化"""
@@ -247,7 +206,7 @@ def detect_etf_signals(df, params, code, name):
     high = df['high'].values
     dates = df.index
     
-    sig_result = build_sig_single(close=close, low=low, high=high, dates=dates, **params)
+    sig_result = ak.build_sig_single(close=close, low=low, high=high, dates=dates, **params)
     sig = sig_result['sig']
     
     # 找最近的信号变化点
@@ -278,7 +237,7 @@ def detect_etf_signals(df, params, code, name):
 
 def detect_futures_signals(df, params, symbol, name):
     """检测期货信号变化"""
-    sig_result = build_sig_futures_v5(df, **params)
+    sig_result = ak.build_sig_futures_v5(df, **params)
     sig = sig_result['sig']
     stop_price = sig_result.get('stop_price', np.zeros(len(sig)))
     
@@ -557,25 +516,6 @@ def build_status_summary(state):
             else:
                 bear_items.append(entry)
 
-    # 期货1h
-    for symbol, cfg in FUTURES_CONFIG.items():
-        key_1h = f'futures_1h_{symbol}'
-        info_1h = futures_section.get(key_1h, {})
-        cur_dir_1h = info_1h.get('current_dir', 'flat')
-        if cur_dir_1h != 'flat':
-            entry = {
-                'strategy': '小波多尺度',
-                'timeframe': '1h',
-                'name': cfg['name'],
-                'price': info_1h.get('last_price', 0),
-                'stop': info_1h.get('current_stop', 0),
-                'last_bar': info_1h.get('last_bar', ''),
-            }
-            if cur_dir_1h == 'long':
-                bull_items.append(entry)
-            else:
-                bear_items.append(entry)
-
     # 冲突集合：同一品种名既有多又有空
     bull_names = {e['name'] for e in bull_items}
     bear_names = {e['name'] for e in bear_items}
@@ -628,97 +568,6 @@ def build_status_summary(state):
                 'content': content,
             }
         ]
-    }
-
-
-def detect_futures_1h_signals(df_1h, df_daily, symbol, name):
-    """检测1小时级别期货信号变化"""
-    sig_result = build_sig_futures_1h(df_1h, df_daily=df_daily)
-    sig = sig_result['sig']
-    stop_price = sig_result.get('stop_price', np.zeros(len(sig)))
-
-    changes = []
-    for i in range(1, len(sig)):
-        if sig[i] != sig[i-1]:
-            direction = 'long' if sig[i] > 0 else ('short' if sig[i] < 0 else 'flat')
-            prev_dir = 'long' if sig[i-1] > 0 else ('short' if sig[i-1] < 0 else 'flat')
-            changes.append({
-                'idx': i,
-                'bar': str(df_1h.index[i]),
-                'from_sig': float(sig[i-1]),
-                'to_sig': float(sig[i]),
-                'from_dir': prev_dir,
-                'to_dir': direction,
-                'close': float(df_1h['close'].iloc[i]),
-                'stop': float(stop_price[i]) if stop_price[i] > 0 else 0,
-            })
-
-    latest = changes[-1] if changes else None
-    cur_sig = float(sig[-1])
-    cur_dir = 'long' if cur_sig > 0 else ('short' if cur_sig < 0 else 'flat')
-
-    return {
-        'symbol': symbol,
-        'name': name,
-        'all_changes': changes,
-        'latest_change': latest,
-        'current_sig': cur_sig,
-        'current_dir': cur_dir,
-        'current_stop': float(stop_price[-1]) if stop_price[-1] > 0 else 0,
-        'last_close': float(df_1h['close'].iloc[-1]),
-        'last_bar': str(df_1h.index[-1]),
-        'last_date': df_1h.index[-1],
-        'timeframe': '1h',
-    }
-
-
-def build_futures_1h_signal_card(info, action, price):
-    """构建期货1小时级别信号卡片"""
-    dir_map = {
-        'long_open': ('🚀 做多开仓', 'green'),
-        'long_close': ('💰 做多平仓', 'orange'),
-        'short_open': ('⬇️ 做空开仓', 'red'),
-        'short_close': ('💸 做空平仓', 'yellow'),
-        'reverse_short': ('🔄 反手做空', 'purple'),
-        'reverse_long': ('🔄 反手做多', 'blue'),
-    }
-    label, color = dir_map.get(action, ('信号', 'blue'))
-
-    elements = [
-        {
-            'tag': 'div',
-            'fields': [
-                {'is_short': True, 'text': {'tag': 'lark_md', 'content': f'**方向**\n{label}'}},
-                {'is_short': True, 'text': {'tag': 'lark_md', 'content': f'**价格**\n{price:.0f}'}},
-                {'is_short': True, 'text': {'tag': 'lark_md', 'content': f'**时间**\n{info["last_bar"]}'}},
-                {'is_short': True, 'text': {'tag': 'lark_md', 'content': f'**信号强度**\n{abs(info["current_sig"])*100:.0f}%'}},
-            ]
-        },
-    ]
-
-    if info.get('current_stop', 0) > 0:
-        elements.append({
-            'tag': 'div',
-            'text': {'tag': 'lark_md', 'content': f'🎯 **止损位**: {info["current_stop"]:.0f}'}
-        })
-
-    elements += [
-        {'tag': 'hr'},
-        {
-            'tag': 'note',
-            'elements': [
-                {'tag': 'plain_text', 'content': '小波多尺度1h策略 · 日线趋势过滤+1h分型+ATR止损 · 1.5xATR'}
-            ]
-        }
-    ]
-
-    return {
-        'config': {'wide_screen_mode': True},
-        'header': {
-            'title': {'tag': 'plain_text', 'content': f'小波策略 · 期货1h信号 - {info["name"]}'},
-            'template': color,
-        },
-        'elements': elements,
     }
 
 
@@ -861,84 +710,12 @@ def run_monitor():
             import traceback
             traceback.print_exc()
 
-    # 1h已停用: # ---- 期货1小时级别扫描 ----
-    # 1h已停用: print('\n=== 期货1小时级别信号扫描 ===')
-    # 1h已停用: for symbol, cfg in FUTURES_CONFIG.items():
-        # 1h已停用: print(f'扫描 {symbol} ({cfg["name"]}) 1h...')
-        # 1h已停用: try:
-            # 1h已停用: df_1h = fetch_futures_1h_data(symbol)
-            # 1h已停用: df_daily = fetch_futures_data(symbol)  # 日线用于趋势过滤
-            # 1h已停用: info_1h = detect_futures_1h_signals(df_1h, df_daily, symbol, cfg['name'])
-
-            # 1h已停用: state_key = f'futures_1h_{symbol}'
-            # 1h已停用: last_state = state.get('futures', {}).get(state_key, {})
-            # 1h已停用: last_sig = last_state.get('current_sig', 0)
-            # 1h已停用: last_dir = last_state.get('current_dir', 'flat')
-
-            # 1h已停用: cur_sig = info_1h['current_sig']
-            # 1h已停用: cur_dir = info_1h['current_dir']
-            # 1h已停用: last_bar_str = str(info_1h['last_bar'])
-
-            # 1h已停用: if cur_sig != last_sig:
-                # 1h已停用: action = ''
-                # 1h已停用: if last_dir == 'flat' and cur_dir == 'long':
-                    # 1h已停用: action = 'long_open'
-                    # 1h已停用: action_label = '🚀 做多开仓'
-                # 1h已停用: elif last_dir == 'long' and cur_dir == 'flat':
-                    # 1h已停用: action = 'long_close'
-                    # 1h已停用: action_label = '💰 做多平仓'
-                # 1h已停用: elif last_dir == 'flat' and cur_dir == 'short':
-                    # 1h已停用: action = 'short_open'
-                    # 1h已停用: action_label = '⬇️ 做空开仓'
-                # 1h已停用: elif last_dir == 'short' and cur_dir == 'flat':
-                    # 1h已停用: action = 'short_close'
-                    # 1h已停用: action_label = '💸 做空平仓'
-                # 1h已停用: elif last_dir == 'long' and cur_dir == 'short':
-                    # 1h已停用: action = 'reverse_short'
-                    # 1h已停用: action_label = '🔄 反手做空'
-                # 1h已停用: elif last_dir == 'short' and cur_dir == 'long':
-                    # 1h已停用: action = 'reverse_long'
-                    # 1h已停用: action_label = '🔄 反手做多'
-                # 1h已停用: else:
-                    # 1h已停用: action = 'change'
-                    # 1h已停用: action_label = f'信号变化 {last_sig:.2f} → {cur_sig:.2f}'
-
-                # 1h已停用: print(f'  → 1h [{action_label}] @ {info_1h["last_close"]:.0f} (bar: {last_bar_str})')
-
-                # 1h已停用: all_new_signals.append({
-                    # 1h已停用: 'type': 'futures_1h',
-                    # 1h已停用: 'info': info_1h,
-                    # 1h已停用: 'action': action,
-                    # 1h已停用: 'price': info_1h['last_close'],
-                    # 1h已停用: 'signal_date': last_bar_str,
-                # 1h已停用: })
-
-                # 1h已停用: if 'futures' not in state:
-                    # 1h已停用: state['futures'] = {}
-                # 1h已停用: state['futures'][state_key] = {
-                    # 1h已停用: 'current_sig': cur_sig,
-                    # 1h已停用: 'current_dir': cur_dir,
-                    # 1h已停用: 'last_bar': last_bar_str,
-                    # 1h已停用: 'last_price': info_1h['last_close'],
-                    # 1h已停用: 'current_stop': info_1h.get('current_stop', 0),
-                # 1h已停用: }
-            # 1h已停用: else:
-                # 1h已停用: dir_cn = '多头' if cur_dir == 'long' else ('空头' if cur_dir == 'short' else '空仓')
-                # 1h已停用: print(f'  → 1h 状态不变 ({dir_cn}, {abs(cur_sig)*100:.0f}%仓位)')
-
-        # 1h已停用: except Exception as e:
-            # 1h已停用: print(f'  [ERROR] {symbol} 1h扫描失败: {e}')
-            # 1h已停用: import traceback
-            # 1h已停用: traceback.print_exc()
-
     # ---- 推送飞书 ----
     if all_new_signals:
         print(f'\n=== 推送飞书 ({len(all_new_signals)}条新信号) ===')
         for sig in all_new_signals:
             if sig['type'] == 'etf':
                 card = build_etf_signal_card(sig['info'], sig['action'], sig['price'])
-            # 1h已停用: elif sig['type'] == 'futures_1h':
-            #     card = build_futures_1h_signal_card(sig['info'], sig['action'], sig['price'])
             else:
                 card = build_futures_signal_card(sig['info'], sig['action'], sig['price'])
 
@@ -1007,32 +784,6 @@ def export_signals_for_consensus(state):
                 'date': info.get('last_date', ''),
                 'strategy': '小波多尺度',
             }
-
-    # 期货信号（1小时）—— 合并到同一品种，标注级别
-    for symbol, cfg in FUTURES_CONFIG.items():
-        key_1h = f'futures_1h_{symbol}'
-        info_1h = state.get('futures', {}).get(key_1h, {})
-        cur_dir_1h = info_1h.get('current_dir', 'flat')
-        if cur_dir_1h != 'flat':
-            name = cfg['name']
-            direction_1h = '看多' if cur_dir_1h == 'long' else '看空'
-            if name in export:
-                # 已有日线信号，追加1h级别
-                export[name]['direction_1h'] = direction_1h
-                export[name]['strength_1h'] = abs(info_1h.get('current_sig', 0))
-                export[name]['timeframe'] = '日线+1h'
-            else:
-                export[name] = {
-                    'symbol': symbol,
-                    'name': name,
-                    'direction': direction_1h,
-                    'strength': abs(info_1h.get('current_sig', 0)),
-                    'price': info_1h.get('last_price', 0),
-                    'stop': info_1h.get('current_stop', 0),
-                    'date': info_1h.get('last_bar', ''),
-                    'strategy': '小波多尺度1h',
-                    'timeframe': '1h',
-                }
 
     shared_file = os.environ.get('WAVELET_SIGNAL_FILE', '/tmp/wavelet_latest_signals.json')
     try:

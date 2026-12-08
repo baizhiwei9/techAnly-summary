@@ -55,7 +55,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 WS = os.environ.get("OPENCLAW_WORKSPACE") or (__import__("ocsecrets").workspace())
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# 仓库根：wavelet.aklib_bridge 等 canonical 包以命名空间包方式导入
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 
 import numpy as np
 import pandas as pd
@@ -756,15 +759,16 @@ def layer4_stocks(l3, per_ind=50, max_ind=10, verbose=True, max_out=20):
     #    6 层 DWT，中长周期＝D4+D5+D6+A6（16 日以上）是否确认增长
     #    只诊断、不剔除：报告分「无过滤」「有过滤」两栏
     try:
-        import vol_wavelet as VW
+        from wavelet import aklib_bridge as ak
+        _VOL_WINDOW = 300  # 与 aklib.wavelet.vol.WINDOW 一致（取数窗口，交易日）
         def _diag(x):
             try:
                 d = _fetch_stock(x["code"])
                 if d is None or "vol" not in d.columns:
                     return x["code"], {"pass": False, "reason": "成交量取数失败",
                                        "confirm": "-", "P": {}}
-                v = pd.to_numeric(d["vol"], errors="coerce").fillna(0).values[-VW.WINDOW:]
-                return x["code"], VW.diagnose(v, name=x["name"], code=x["code"])
+                v = pd.to_numeric(d["vol"], errors="coerce").fillna(0).values[-_VOL_WINDOW:]
+                return x["code"], ak.diagnose(v, name=x["name"], code=x["code"])
             except Exception as e:
                 return x["code"], {"pass": False, "reason": "过滤异常 %s" % str(e)[:40],
                                    "confirm": "-", "P": {}}

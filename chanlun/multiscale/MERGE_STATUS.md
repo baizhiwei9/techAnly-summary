@@ -115,7 +115,8 @@
 
 按「所有技术分析库都以 techAnly-summary 为准、不保留多套副本」收口：
 
-- **小波**：`wavelet/strategies/*` 为唯一实现。`wavelet/signal_monitor.py` 改为
+- **小波**：`wavelet/strategies/*` 为唯一实现（2026-12-08 更新：纯计算已迁
+  私有库 `aklib.wavelet`，本仓库只保留薄适配 `wavelet/aklib_bridge.py`）。`wavelet/signal_monitor.py` 改为
   包内绝对导入（仓库根自动加入 `sys.path`），状态/缓存目录走
   `WAVELET_STATE_DIR` / `WAVELET_DATA_DIR`，飞书推送开关走
   `WAVELET_PUSH` / `PUSH_CONFIG_FILE`；交易日判断复用

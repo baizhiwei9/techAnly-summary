@@ -88,7 +88,7 @@ python3 charts/chan_fractal.py --stack 沪深300,中证500,中证1000,创业板�
 > | `chanlun/ma/chan_ma_trend_v2.py` | 缠论·均线版核心 |
 > | `chanlun/ma/chan_ma_chart.py` | 缠论·均线版出图 |
 > | `chanlun/ma/mad_layer.py` | MAD 均线层 |
-> | `wavelet/acvmd_layer.py` | AC1-VMD 小波层 |
+> | `wavelet/acvmd_layer.py` | AC1-VMD 小波层（CLI；计算核 `aklib.wavelet.acvmd`） |
 > | `misc/strategies/run_level.py` | 按级别跑（m15/h1/day/week） |
 > | `misc/core/datahub.py` `minute_hub.py` `tushare_init.py` `feishu_card.py` `push_image.py` `sw_daily.py` | 共享底层（被 import，不单独跑） |
 > | `misc/tools/bootstrap_cache.py` | 首次部署建缓存（换机器必跑一次） |
