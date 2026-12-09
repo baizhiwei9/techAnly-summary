@@ -82,7 +82,7 @@ python3 charts/chan_fractal.py --stack 沪深300,中证500,中证1000,创业板�
 > | `misc/engine/simple_chart.py` | 单图速览 |
 > | `charts/chan_fractal.py` | **缠论分型版**（含 `--stack` 五大宽基日线堆叠；副图右轴 = **MF-DFA Δα**，已替换原 R_cascade 位；`--alert-email` 发 Δα 高位预警邮件带图） |
 | `charts/rmt_rc.py` | **RMT + MF-DFA Δα 联合监控**（`--alert --email` 分位>90% 触发预警，带图；通道由调用方注册） |
-> | `charts/margin.py` | **A股两融全景图**（融资余额+MACD(10,20,5) / 融券 / 净买入 / 账户数 / 维持担保比例）｜数据只读 **DataHub EDB `cn_market`**（`CN.EQ.MARGIN.*` 11 条，库内保留 500 自然日 ≈340 交易日） |
+> | `charts/margin.py` | **A股两融全景图**（融资余额+MACD(10,20,5) / 融券 / 净买入 / 账户数 / 维持担保比例）｜数据只读 **DataHub 股票域两融独立表 `margin_account_daily`**（不走 EDB） |
 > | `chanlun/fractal/chan_smc_index.py` | 缠论·分型版（几何 + SMC 摘要） |
 > | `chanlun/fractal/chan_chart.py` | 缠论·分型版出图 |
 > | `chanlun/ma/chan_ma_trend_v2.py` | 缠论·均线版核心 |
@@ -118,7 +118,7 @@ python3 charts/chan_fractal.py --stack 沪深300,中证500,中证1000,创业板�
 | `charts/chan_fractal.py` | **MF-DFA Δα 日线堆叠**（`--stack`）五宽基一轮；副图右轴 Δα + P90 阈值线，`--alert-email` 出警报邮件（带图） |
 | `charts/rmt_rc.py` | **RMT + MF-DFA Δα 监控 + 分位告警**（独立指标，不属四层）；`--alert --email` 发信 |
 | `misc/engine/rcascade.py` | 仅作**取数库**（`load()` 供 Δα 复用日线）；R_cascade 本身已由 MF-DFA Δα 取代 |
-| `charts/margin.py` | **A股两融全景图**：融资余额+MA5/MA20+MACD(10,20,5) / 融券余额 / 融资买入·净买入 / 两融账户数 / 平均维持担保比例+担保物。**数据只读 EDB**（`CN.EQ.MARGIN.*`，见 3.0.2 节） |
+| `charts/margin.py` | **A股两融全景图**：融资余额+MA5/MA20+MACD(10,20,5) / 融券余额 / 融资买入·净买入 / 两融账户数 / 平均维持担保比例+担保物。**数据只读股票域两融独立表 `margin_account_daily`（不走 EDB）**，见 3.0.2 节 |
 | `misc/core/notify.py` | **告警只触发、通道由调用方注册**：`register(name, fn)` / `emit()` / `emit_bool()`。库内**零内置通道**，公开可发布；跨进程用环境变量 `TECHANLY_NOTIFIERS=/path/to/notifier.py` 声明注册文件（库启动时自动 import）。没有通道时打印醒目提示并返回 False |
 | `misc/core/mailer.py` | **通用 SMTP 工具**（发一封邮件用，收发件人脱敏）。告警不直接调它；需要邮件的任务在自己的通知模块里调 `mailer.send()`，或干脆换成 163→QQ 的 `email_sender` 等本机出口。配置只从环境变量 / `~/.config/openclaw/mail.json` 读，**仓库内无账号口令** |
 
@@ -414,57 +414,38 @@ python3 misc/charts/run.py "画流形图" --target 沪深300    # 也可以直�
 >
 > 输出目录统一在 `reports/charts/<name>/`。
 
-### 3.0.2 💰 两融图的数据层（EDB `cn_market` · 大佬 2026-11-20 定）
+### 3.0.2 💰 两融图的数据层（股票域独立表 `margin_account_daily` · 大佬 2026-12-10 定）
 
-**两融数据必须落库、至少保存 3 个月。** 已经按要求进 DataHub EDB 序列层，不再现场抓。
+**两融数据必须落库、至少保存 3 个月。** 2026-12-10 大佬定调：**两融不进 EDB**，它是股票域的一张独立表，跟其他域没关系。
 
 | 项目 | 值 |
 |---|---|
-| 模块 | `data_hub/edb`（category = `cn_market`） |
-| 序列（11 条） | `CN.EQ.MARGIN.BALANCE` 融资余额 / `.SHORT` 融券余额 / `.TOTAL` 两融余额 / `.BUY` 融资买入额 / `.SHORTSELL` 融券卖出额 / `.ACCT.INDIV` 个人投资者(万名) / `.ACCT.INST` 机构投资者(名) / `.ACCT.ACTIVE` 参与交易(万名) / `.ACCT.DEBT` 有负债(万名) / `.COLLATERAL` 担保物总价值 / `.RATIO` 平均维持担保比例 |
-| 抓取器 | `edb/fetchers/margin_account.py` → **只调 `core/sources/AKShareSource.fetch_margin_account_info()`**（DataHub 统一数据源，2012 至今全量）。**禁止在抓取器里 import akshare / 直连 HTTP** |
-| 保留期 | `edb/store.py::_PRUNABLE["cn_market"] = 500` **自然日**（≈340 交易日 ≈16 个月，>3 个月硬下限） |
-| ⚠️ 单位坑 | 保留期是**自然日**，画图 `--days` 是**交易日**：250 自然日只有 168 交易日。要对齐「近 250 交易日」必须存 ≥365 自然日（2026-11-20 实测踩坑） |
-| 日更 | `bin/edb_margin_refresh.py`，cron 08:10 / 19:40（工作日，两融 T+1） |
+| 模块 | `data_hub.core.margin_account_db`（表 `margin_account_daily`，交易所汇总口径） |
+| 字段（11 个） | `rzye` 融资余额 / `rqye` 融券余额 / `rzmre` 融资买入额 / `rzrqye` 两融余额 / `n_person` 个人投资者 / `n_inst` 机构投资者 / `n_trade` 参与交易 / `n_debt` 有融资融券负债 / `collateral` 担保物总价值 / `maint_ratio` 平均维持担保比例（表内原始单位：元 / 户 / %） |
+| 读入口 | `get_margin_overview(days, auto_sync)` → 亿 / 万户 / 万人 / % 宽表；`get_margin_account_latest()` 取最新一期 |
+| 补库 | `sync_margin_account()`（AKShare `stock_margin_account_info` 全历史，幂等 upsert） |
+| 口径 | 天然**两市合计**；不用 `margin_db.margin_daily`（深市接口历史缺失时会静默只剩沪市，rzye 少一半，画两市图不能用） |
+| 日更 | DataHub 侧统一调度；本脚本画图前库内最新值超前 5 天会自动 `sync_margin_account()` 补一次 |
 
-**为什么放 EDB 而不是个股两融模块**：EDB 是「日期→数值」的指标序列层，融资余额 /
-账户数 / 担保比例属于流动性口径，不涉及个股明细；个股两融明细（`CN.MARKET.MARGIN.DETAIL`）
-是数据集层，按 trade_date + ts_code 存，用途完全不同。
-
-**取数链路铁律（大佬 2026-11-20：「数据获取必须用 DataHub 来获取，不能用直连的方式」）**：
-
-```
-AKShare 接口 → AKShareSource（统一限流/凭据/DataResult）→ edb/fetchers/margin_account.py → EDB → charts/margin.py
-```
-
-- `edb/fetchers/margin_account.py` 里**一行 akshare 都不许有**，只能持有 `AKShareSource` 实例
-- 要加字段/换源 → 先在 `core/sources/` 加适配器方法，再在抓取器里取
-- 回归自检：把 `AKShareSource.fetch_margin_account_info` 打桩成必失败，`fetch_margin_account()` 必须返回 0 行（有数据就说明存在直连后门）
-
-口径要点：
-- **两融余额 = 融资余额 + 融券余额**，在抓取器里直接相加（engine 的 `derived_from` 只支持相减，
-  登记成派生会算成「融资−融券」）
-- 单位陷阱：原表「个人投资者」已是万名，「参与交易 / 有负债」是**人**，抓取时 ÷10000 折成万名
-- 两融 **T+1 入库**，D 日数据 D+1 才全；画图前若库内最新值超前 5 天会自动先补库
+**为什么不是 EDB、也不是个股两融模块**：
+- EDB 是私有「日期→数值」指标序列层，把两融塞进私有域，会导致只装公开库的机器直接画不出图（2026-12-10 切走）。
+- 个股两融明细（`CN.MARKET.MARGIN.DETAIL`，按 trade_date + ts_code）是数据集层，用途完全不同。
 
 ```bash
 # 自检（登记/路由/出图/数据层/直连审计 一次全过）
 python3 misc/charts/selfcheck/margin_selfcheck.py
 
-# 出图（只读 EDB）
+# 出图（只读股票域两融账户表）
 python3 charts/margin.py --days 250      # 默认近 250 交易日
 python3 charts/margin.py --days 120      # 只画近 3 个月
 python3 charts/margin.py --refresh       # 库里没数据时先补库再画
 python3 charts/margin.py --json          # 只回数值，不出图
-
-# 数据层
-python3 bin/edb_margin_refresh.py        # 手动补库（本机兼容路径）
 ```
 
 ```python
-from data_hub import edb
-edb.get_series("CN.EQ.MARGIN.RATIO")    # 任意一条序列
-edb.health(category="cn_market")        # 11 条覆盖度体检
+from data_hub.core.margin_account_db import get_margin_overview, sync_margin_account
+get_margin_overview(days=250)    # 画图/分析统一入口（列已换成亿/万户）
+sync_margin_account()            # 手动补库（全历史，幂等）
 ```
 
 > 所有命令都从**仓库根目录**执行。脚本内部会自动探测仓库根（向上找同时含

@@ -7,24 +7,37 @@
     把它这个两融的这个图放在技术分析汇总这个技能里面。」
   「这东西是要放在数据库里边，是要保存 3 个月的，也就是出图至少要 3 个月内的数据。」
 
-数据层（2026-11-20 起，唯一入口）
+数据层（2026-12-10 起，唯一入口）
 ---------------------------------
-**只读 DataHub EDB**（`data_hub.edb`，category `cn_market`，SQLite 保留 120 天）：
+**只读 DataHub 股票域两融独立表 `margin_account_daily`（不走 EDB）**
+（`data_hub.core.margin_account_db`，交易所汇总口径，天然两市合计）：
 
-    CN.EQ.MARGIN.BALANCE      融资余额（亿元）
-    CN.EQ.MARGIN.SHORT        融券余额（亿元）
-    CN.EQ.MARGIN.TOTAL        两融余额（派生 = BALANCE + SHORT）
-    CN.EQ.MARGIN.BUY          融资买入额（亿元）
-    CN.EQ.MARGIN.SHORTSELL    融券卖出额（亿元）
-    CN.EQ.MARGIN.ACCT.INDIV   个人投资者（万名）
-    CN.EQ.MARGIN.ACCT.INST    机构投资者（名）
-    CN.EQ.MARGIN.ACCT.ACTIVE  参与交易投资者（万名）
-    CN.EQ.MARGIN.ACCT.DEBT    有融资融券负债的投资者（万名）
-    CN.EQ.MARGIN.COLLATERAL   担保物总价值（亿元）
-    CN.EQ.MARGIN.RATIO        平均维持担保比例（%）
+    列名            本地字段      含义
+    trade_date      d             交易日
+    rzye            bal           融资余额（亿元）
+    rqye            short         融券余额（亿元）
+    rzmre           buy           融资买入额（亿元）
+    rzrqye          total         两融余额（亿元，表内直出）
+    n_person        n_indiv       个人投资者数量（万户）
+    n_inst          n_inst        机构投资者数量（名）
+    n_trade         n_active      参与交易的投资者（万人）
+    n_debt          n_debt        有融资融券负债的投资者（万人）
+    collateral      collateral    担保物总价值（亿元）
+    maint_ratio     ratio         平均维持担保比例（%）
 
-本脚本 **不再自己调 akshare**：库里没有对应日期就先 `edb.refresh` 补库，再读库出图。
-落库保留期由 `store._PRUNABLE["cn_market"] = 120` 天控制（大佬要求 ≥3 个月）。
+> 2026-12-10 大佬定调：「融资融券这块不要放在 EDB，就放在股票那一点，它是单独一个表，
+> 属于股票的，因为它跟其他没关系。」故数据层从 `data_hub.edb` 的 `CN.EQ.MARGIN.*`
+> 11 条序列切到该独立表；**本脚本不再 import 任何 EDB 接口**。
+
+取数走 DataHub 对外暴露的两融 Task（**三段降级**，2026-12-10 大佬定）：
+
+    ① 主库   datahub.db 里的 `margin_account_daily` 够新 → 直接出
+    ② 备份库 DATAHUB_MARGIN_ARCHIVE_DB / 同目录存档库 / backups/*.db 命中 → 回填主库
+    ③ 远程   akshare 全历史 upsert（`sync_margin_account`）→ 再回主库读
+
+对应入口 `data_hub.core.margin_account_db.get_margin_overview_tiered()`；
+命令行同源：`python3 jobs/margin_task.py --days 250 --json`（在 datahub-multi-tier 里）。
+**本脚本不再自己调 akshare、也不自己判断要不要补库**，只调那一个入口。
 
 MACD 口径：**10/20/5**（本库全库统一口径，禁止 12/26/9），
       DIF = EMA10 − EMA20，DEA = EMA(DIF,5)，柱 = 2×(DIF−DEA)，作用在**融资余额**上。
@@ -68,60 +81,49 @@ MACD_FAST, MACD_SLOW, MACD_SIGNAL = 10, 20, 5   # 全库统一口径，勿改
 
 _CN = dict(fontsize=9)
 
-#: 面板要用的 EDB 序列 → 本地列名
-_SID = {
-    "bal":        "CN.EQ.MARGIN.BALANCE",
-    "short":      "CN.EQ.MARGIN.SHORT",
-    "buy":        "CN.EQ.MARGIN.BUY",
-    "shortsell":  "CN.EQ.MARGIN.SHORTSELL",
-    "n_indiv":    "CN.EQ.MARGIN.ACCT.INDIV",
-    "n_inst":     "CN.EQ.MARGIN.ACCT.INST",
-    "n_active":   "CN.EQ.MARGIN.ACCT.ACTIVE",
-    "n_debt":     "CN.EQ.MARGIN.ACCT.DEBT",
-    "collateral": "CN.EQ.MARGIN.COLLATERAL",
-    "ratio":      "CN.EQ.MARGIN.RATIO",
+#: 两融账户表（股票域独立表 margin_account_daily）输出列 → 本地列名
+#: 取数走 ``data_hub.core.margin_account_db.get_margin_overview``，金额亿元、
+#: 账户万户/万人、比例 %（「元/户」→「亿/万」的换算在 data_hub 内部统一完成）
+_OV_COLS = {
+    "dt":            "d",
+    "rzye_yi":       "bal",         # 融资余额（亿元）
+    "rqye_yi":       "short",       # 融券余额（亿元）
+    "rzmre_yi":      "buy",         # 融资买入额（亿元）
+    "rzrqye_yi":     "total",       # 两融余额（亿元，表内直出）
+    "n_person_wan":  "n_indiv",     # 个人投资者（万户）
+    "n_inst":        "n_inst",      # 机构投资者（名）
+    "n_trade_wan":   "n_active",    # 参与交易的投资者（万人）
+    "n_debt_wan":    "n_debt",      # 有融资融券负债的投资者（万人）
+    "collateral_yi": "collateral",  # 担保物总价值（亿元）
+    "maint_ratio":   "ratio",       # 平均维持担保比例（%）
 }
 
 
-# ============================ 数据层：只走 EDB ============================
-def _edb():
-    """加载 data_hub.edb；不可用时给出明确指引（不静默退回现场抓数）。"""
+# ================== 数据层：股票域两融独立表（非 EDB） ==================
+def _hub():
+    """加载 DataHub 两融账户表模块；不可用时给出明确指引（不静默退回现场抓数）。"""
     cands = [os.environ.get("DATA_HUB_PATH") or "",
              os.path.join(WS, "optstack"), WS]
     for c in cands:
         if c and os.path.isdir(os.path.join(c, "data_hub")):
             break
     try:
-        from data_hub import edb  # noqa: WPS433
-        return edb
+        from data_hub.core import margin_account_db as hub  # noqa: WPS433
+        return hub
     except Exception as exc:                                # noqa: BLE001
         raise SystemExit(
-            "[margin] 无法加载 data_hub.edb（%s）。\n"
-            "两融数据必须走 EDB 数据库，请检查 DATA_HUB_PATH 或 optstack 目录。" % exc)
+            "[margin] 无法加载 DataHub 两融账户表"
+            "（data_hub.core.margin_account_db，%s）。\n"
+            "两融走股票域独立表 margin_account_daily，**不走 EDB**；"
+            "请检查 DATA_HUB_PATH 或 optstack 目录。" % exc)
 
 
-def ensure_data(edb, days: int, start: str, refresh: bool) -> None:
-    """确保库里有数据：库空 或 显式 --refresh 时先补库（落库仍受 120 天保留期约束）。"""
-    tail = edb.get_latest(_SID["bal"])
-    need = refresh or tail is None or tail[1] is None
-    if not need:
-        # 库里最新日期超过 5 个自然日也补一次（两融 T+1，容忍周末）
-        try:
-            last = pd.Timestamp(str(tail[0]))
-            need = (pd.Timestamp.now().normalize() - last).days > 5
-        except Exception:                                   # noqa: BLE001
-            need = True
-    if not need:
-        return
-    ids = [v for v in _SID.values()]
-    from data_hub.edb import api as _api
-    rep = _api.refresh(ids, force=True)
-    if rep.get("failed"):
-        print("[margin] 补库部分失败：%s" % rep["failed"], file=sys.stderr)
+# 补库与降级已封装进 DataHub 的两融取数 Task（主库 → 备份/存档库 → 远程），
+# 本脚本不再自己做「缺就 refresh」，只调那一个对外入口。
 
 
 def fetch(days: int = 250, start: str = "", refresh: bool = False) -> pd.DataFrame:
-    """从 EDB 读 10 条两融序列，拼成一张宽表（date 升序）。
+    """读股票域两融账户表，产出面板宽表（date 升序）。
 
     Args:
         days: 最近 N 个交易日；start 非空时忽略。
@@ -129,36 +131,36 @@ def fetch(days: int = 250, start: str = "", refresh: bool = False) -> pd.DataFra
         refresh: True 时强制先从数据源补库再读。
 
     Returns:
-        DataFrame，列 ``d`` + :data:`_SID` 的 key。
+        DataFrame，列 ``d`` + :data:`_OV_COLS` 的 value。
     """
-    edb = _edb()
-    ensure_data(edb, days, start, refresh)
+    hub = _hub()
 
-    frames = {}
-    for key, sid in _SID.items():
-        s = edb.get_series(sid)
-        if s is None or not len(s):
-            raise SystemExit("[margin] EDB 缺少序列 %s，先跑 --refresh" % sid)
-        s = s.copy()
-        s["date"] = s["date"].astype(str)
-        frames[key] = s.set_index("date")["value"].astype(float)
-    df = pd.DataFrame(frames).sort_index().reset_index()
-    date_col = df.columns[0]
-    df = df.rename(columns={date_col: "d"})
+    # days<=0（start 模式）取全量：两融账户表全历史约 5k 行，一次读完无压力
+    n = int(days) if days and days > 0 else 100000
+    # 三段降级（主库 → 备份/存档库 → 远程）全在 DataHub 的两融取数 Task 里；
+    # --refresh 表示「主库够新也强制走远程」，故 stale_days 传 0。
+    _tiered = getattr(hub, "get_margin_overview_tiered", None)
+    if callable(_tiered):
+        # 新版 DataHub（PR #417）：三段降级 主库 → 备份/存档库 → 远程
+        ov = _tiered(days=n, allow_remote=True, backfill=True,
+                     stale_days=0 if refresh else 5)
+        tier = (getattr(ov, "attrs", None) or {}).get("tier", "main")
+    else:
+        # 旧版 DataHub（#417 未合）：只有单段读取，照旧出图，不因版本顺序炸
+        ov = hub.get_margin_overview(days=n, auto_sync=bool(refresh))
+        tier = "legacy"
+    if ov is None or len(ov) == 0:
+        raise SystemExit(
+            "[margin] 三段取数都没拿到两融数据（主库 / 备份库 / 远程），"
+            "先在 DataHub 侧跑一次 jobs/margin_task.py")
+    df = ov.rename(columns=_OV_COLS)
+    keep = ["d"] + [v for v in _OV_COLS.values() if v != "d"]
+    df = df[[c for c in keep if c in df.columns]].copy()
     df["d"] = pd.to_datetime(df["d"], errors="coerce")
     df = df.dropna(subset=["d"]).sort_values("d").reset_index(drop=True)
 
-    # 派生：两融余额（用 EDB 的 TOTAL 更稳，缺了再自己加）
-    try:
-        tot = edb.get_series(_SID_BAL_TOTAL)
-        if tot is not None and len(tot):
-            tot = tot.copy()
-            tot["date"] = tot["date"].astype(str)
-            m = dict(zip(tot["date"], tot["value"].astype(float)))
-            df["total"] = df["d"].dt.strftime("%Y-%m-%d").map(m)
-        else:
-            df["total"] = df["bal"] + df["short"]
-    except Exception:                                       # noqa: BLE001
+    # 两融余额：优先用表内 rzrqye，缺了再自己加
+    if "total" not in df.columns:
         df["total"] = df["bal"] + df["short"]
     df["total"] = df["total"].fillna(df["bal"] + df["short"])
 
@@ -166,10 +168,8 @@ def fetch(days: int = 250, start: str = "", refresh: bool = False) -> pd.DataFra
         df = df[df["d"] >= pd.Timestamp(start)].reset_index(drop=True)
     if days and len(df) > days:
         df = df.tail(days).reset_index(drop=True)
+    df.attrs["tier"] = tier
     return df
-
-
-_SID_BAL_TOTAL = "CN.EQ.MARGIN.TOTAL"
 
 
 def macd_series(s: pd.Series):
@@ -212,7 +212,7 @@ def summary(df: pd.DataFrame) -> dict:
         "macd_hist": round(float(hist.iloc[-1]), 2),
         "macd_hist_prev": round(float(hist.iloc[-2]), 2) if len(hist) > 1 else None,
         "bars": int(len(df)),
-        "source": "edb:cn_market",
+        "source": "margin_account:stock:%s" % (df.attrs.get("tier") or "main"),
     }
 
 
@@ -354,7 +354,7 @@ def plot(d: pd.DataFrame, out: str, title_extra: str = "") -> str:
         ax.tick_params(axis="x", labelrotation=0, labelsize=8)
 
     fig.text(0.5, 0.005,
-             "数据源：DataHub EDB · cn_market（CN.EQ.MARGIN.*，只读数据库，保留 120 天）｜"
+             "数据源：DataHub 股票域两融独立表 margin_account_daily（不走 EDB）｜"
              "MACD 参数 10/20/5（本库统一口径）｜"
              "净买入 = 融资买入额 − 融资偿还额，偿还额 = 买入额 − Δ融资余额",
              ha="center", fontsize=8.5, color="#555")
@@ -374,7 +374,7 @@ def render_text(s: dict) -> str:
     mtag = ("红柱放大" if h > 0 and h > hp else "绿柱扩大" if h < 0 and h < hp
             else "红柱缩量" if h > 0 else "绿柱收敛")
     return "\n".join([
-        "💰 A股两融（%s 口径 · EDB cn_market）" % s["date"],
+        "💰 A股两融（%s · 股票域两融账户表）" % s["date"],
         "· 融资余额 %.0f亿（日 %+.0f亿 %s｜5日 %s%%）" % (
             s["rzye"], s["rzye_d1"], arrow,
             ("%+.2f" % s["rzye_w1_pct"]) if s["rzye_w1_pct"] is not None else "—"),
@@ -390,7 +390,8 @@ def render_text(s: dict) -> str:
 
 def main():
     ap = argparse.ArgumentParser(
-        description="A股两融全景图（数据只读 EDB，融资余额/融券/账户/担保比例 + MACD10,20,5）")
+        description="A股两融全景图（数据只读股票域两融账户表 margin_account_daily，"
+                    "融资余额/融券/账户/担保比例 + MACD10,20,5）")
     ap.add_argument("--days", type=int, default=250, help="最近 N 个交易日（默认 250；>=60 建议）")
     ap.add_argument("--start", default="", help="起始日 YYYY-MM-DD（给了就忽略 --days 上限）")
     ap.add_argument("--out", default="")
@@ -400,7 +401,7 @@ def main():
 
     d = fetch(days=(0 if a.start else a.days), start=a.start, refresh=a.refresh)
     if d.empty:
-        raise SystemExit("[margin] EDB 无数据")
+        raise SystemExit("[margin] 两融账户表无数据")
     s = summary(d)
     if a.json:
         print(json.dumps(s, ensure_ascii=False, indent=2))
