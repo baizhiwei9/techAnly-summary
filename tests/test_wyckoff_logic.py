@@ -388,3 +388,59 @@ def test_invalidated_trade_is_not_reported_as_signal():
     assert "作废" in bad["signal_text"]
     ok = W.analyse(_bars(after_low=81), "sector")
     assert ok["signal"] == "买点"
+
+
+def _to_records(df: pd.DataFrame) -> list[dict]:
+    """DataFrame → result.json 里 `k` 的那种 list[dict]（日期转字符串、数值转 float）。"""
+    recs = []
+    for _, row in df.iterrows():
+        rec = {"date": row["date"].strftime("%Y-%m-%d")}
+        for c in ("open", "high", "low", "close", "vol", "amt"):
+            rec[c] = float(row[c])
+        recs.append(rec)
+    return recs
+
+
+def test_load_result_matches_analyse_zscore(tmp_path):
+    """两个入口同输入同输出：load_result(path) 重算的 z 与 analyse(bars) 一致。
+
+    同时验证旧实现写进 result.json 的 z 会被覆盖（这里塞 -99 作为旧值），
+    旧值留在 row["_z_legacy"] 便于比对（issue #66 条目 3）。
+    """
+    import json
+
+    bars = _bars()
+    recs = _to_records(bars)
+    path = tmp_path / "result.json"
+    path.write_text(json.dumps({
+        "行业": [{"name": "测试行业", "code": "881121", "tag": "吸筹",
+                  "z60": -99.0, "z120": -99.0, "pos120": -99.0, "k": recs}],
+        "概念": [],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    d = W.load_result(path)
+    row = d["行业"][0]
+    a = W.analyse(bars, "sector")
+    assert row["_z_recalc"] is True
+    assert row["z60"] == a["z60"]
+    assert row["z120"] == a["z120"]
+    assert row["pos120"] == a["pos120"]
+    assert row["z60"] != -99.0
+    assert row["_z_legacy"] == {"z60": -99.0, "z120": -99.0, "pos120": -99.0}
+    assert row["tag"] == "吸筹"          # 分类字段不动，只按口径重算 z
+
+
+def test_load_result_marks_short_rows(tmp_path):
+    """K 线不足 MIN_BARS 的 row 无法重算，标 False 且不改原值。"""
+    import json
+
+    bars = _bars()
+    path = tmp_path / "result.json"
+    path.write_text(json.dumps({
+        "行业": [{"name": "短历史", "tag": "信号不足", "z60": -0.4, "k": _to_records(bars)[-50:]}],
+        "概念": [],
+    }, ensure_ascii=False), encoding="utf-8")
+    d = W.load_result(path)
+    row = d["行业"][0]
+    assert row["_z_recalc"] is False
+    assert row["z60"] == -0.4

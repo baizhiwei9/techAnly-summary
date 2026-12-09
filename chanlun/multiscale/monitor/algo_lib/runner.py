@@ -1,6 +1,6 @@
 """统一过滤引擎：取数 → 多进程跑全部算法 → 汇总信号。
 
-- 取数：线程池并发拉 15m K 线（I/O 密集）；
+- 取数：线程池并发拉指定级别 K 线（I/O 密集）；
 - 过滤：进程池按品种并行，单品种内逐个算法跑，算法异常互不影响；
 - 非阻塞：整轮有总超时，超时任务取消并返回已完成部分。
 """
@@ -45,12 +45,21 @@ _FETCHERS = {
     "daily": "get_futures_daily",
 }
 
+TIMEFRAMES = tuple(_FETCHERS)
+
 
 def fetch_items(sectors: list[str] | None = None,
                 fetch_workers: int = 10,
                 timeframe: str = "15m") -> tuple[list[dict], list[dict]]:
-    """并发拉取指定级别 K 线。返回 (items, fetch_errors)。"""
-    fetch_name = _FETCHERS.get(timeframe, _FETCHERS["15m"])
+    """并发拉取指定级别 K 线。返回 (items, fetch_errors)。
+
+    未知级别直接抛 ValueError（列出可选值），不再静默回退 15m：否则拿到的 K 线、
+    写进 item 的级别标签、下游（adapters/card）按级别选的窗口三者会互相矛盾。
+    """
+    if timeframe not in _FETCHERS:
+        raise ValueError("未知 timeframe %r，可选: %s"
+                         % (timeframe, ", ".join(TIMEFRAMES)))
+    fetch_name = _FETCHERS[timeframe]
     try:
         from chanlun.multiscale import data_fetcher
     except ImportError:

@@ -703,3 +703,61 @@ def analyse(bars_or_df, kind: str = "sector") -> dict:
         "trade": trade,
     })
     return out
+
+
+# ── 兼容入口（给外部链路用，不改本仓生产脚本）────────────────────────────
+def apply_volume_z(bars_or_df) -> pd.DataFrame:
+    """按 logic 口径重算量能 z（z60 / z120 / pos120，含 250 日 σ 地板）。
+
+    存在的理由：外部盘中吸筹链路（optstack 的 `wyckoff_today_analyze.py`）有一份
+    自己的 z 实现，没有 #60 的 σ 地板修复（`np.fmax`）。外部脚本在写好 result.json
+    或读回 result.json 时调本函数，就能用同一口径覆盖，不必再抄一遍公式。
+
+    返回与 `add_indicators()` 同一实现的结果（DataFrame，列含 z60/z120/pos120），
+    不做任何 I/O。
+    """
+    return add_indicators(bars_or_df)
+
+
+RESULT_GROUPS = ("行业", "概念")
+
+
+def load_result(path, recalc: bool = True) -> dict:
+    """读取外部分析脚本产出的 `result.json`，按 logic 口径重算量能 z。
+
+    `result.json` 由外部 `wyckoff_today_data.py` + `wyckoff_today_analyze.py` 生成，
+    结构是 `{"行业": [row...], "概念": [row...]}`；row 里可能有 `k`（该板块 K 线）。
+    `recalc=True`（默认）时，对每个带 `k` 且长度够的 row：
+      1. 用 `apply_volume_z()` 重算 z60 / z120 / pos120（含 σ 地板）；
+      2. 原值存入 `row["_z_legacy"]`（只存一次），便于新旧口径比对；
+      3. `row["_z_recalc"] = True`；无法重算的 row 标 `False`，其它字段一律不动。
+
+    **注意：这只是让外部链路「能调到」唯一实现，不等于生产链路已经改造。**
+    `strategies/wyckoff_buypoint_v2.py` 仍然读 result.json（生成脚本在 optstack，
+    不在本仓），要彻底统一口径，需要外部 `wyckoff_today_analyze.py` 改调本模块的
+    `analyse()` / `apply_volume_z()`；本仓单独无法完成这一步。
+    """
+    import json
+
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not recalc:
+        return data
+    for group in RESULT_GROUPS:
+        for row in (data.get(group) or []):
+            if not isinstance(row, dict):
+                continue
+            bars = row.get("k") or []
+            d = to_frame(bars)
+            if len(d) < MIN_BARS:
+                row["_z_recalc"] = False
+                continue
+            ind = apply_volume_z(d)
+            last = ind.iloc[-1]
+            row.setdefault("_z_legacy", {"z60": row.get("z60"), "z120": row.get("z120"),
+                                         "pos120": row.get("pos120")})
+            for col in ("z60", "z120", "pos120"):
+                v = last[col]
+                row[col] = float(v) if _finite(v) else None
+            row["_z_recalc"] = True
+    return data
