@@ -761,3 +761,46 @@ def load_result(path, recalc: bool = True) -> dict:
                 row[col] = float(v) if _finite(v) else None
             row["_z_recalc"] = True
     return data
+
+
+def refine_result(path, kind: str = "sector") -> dict:
+    """读 ``result.json`` 并用本模块**重算 z 与 tag**（生产吸筹链路用）。
+
+    与 :func:`load_result` 的区别：除了 z60/z120/pos120，还会用 :func:`analyse`
+    重算 ``tag`` / ``why`` / ``signal`` / ``signal_text`` —— 外部
+    ``wyckoff_today_analyze.py`` 自己那套归类没有 #60 的 σ 地板修复，同一个板块
+    可能被外部判成「吸筹」而本模块判成「信号不足」。生产脚本
+    ``strategies/wyckoff_buypoint_v2.py`` 直接调本函数，才算真正「只认一个口径」。
+
+    原值保留在 ``row["_tag_legacy"]`` / ``row["_z_legacy"]``，便于审计对比。
+    任何一行重算失败都只跳过该行（保留外部结果），不会让整份结果消失。
+    """
+    import json
+
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    for group in RESULT_GROUPS:
+        for row in (data.get(group) or []):
+            if not isinstance(row, dict):
+                continue
+            d = to_frame(row.get("k") or [])
+            if len(d) < MIN_BARS:
+                row["_z_recalc"] = False
+                continue
+            try:
+                r = analyse(d, kind)
+            except Exception:                              # noqa: BLE001
+                row["_z_recalc"] = False
+                continue
+            row.setdefault("_z_legacy", {"z60": row.get("z60"),
+                                         "z120": row.get("z120"),
+                                         "pos120": row.get("pos120")})
+            row.setdefault("_tag_legacy", row.get("tag"))
+            for col in ("z60", "z120", "pos60", "pos120"):
+                v = r.get(col)
+                row[col] = float(v) if _finite(v) else None
+            for col in ("tag", "why", "signal", "signal_text"):
+                if r.get(col) is not None:
+                    row[col] = r[col]
+            row["_z_recalc"] = True
+    return data
