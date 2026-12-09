@@ -6,6 +6,26 @@
 > 历史条目**一条不丢**：techAnly 原有 30 条 + 从备份补回 3 条 = 共 **33 条**。
 > 仅当「时间 + 正文完全相同」且两边各存一份时才算重复（那是同一条记录）。
 
+## 2026-12-10
+
+### feat(wyckoff): 威科夫吸筹事件链判断（A–E 阶段）并挂进 `verdict_a`
+
+原判定是「位置分位 + 量比 + 资金」的**当天快照**打分，只会说「今天像不像吸筹」；本次补的是**结构过程**：按 PS → SC → AR → (ST) → Spring → SOS → LPS → BU 逐事件推进，任一环节不成立就不给「确认吸筹」。
+
+| 文件 | 改动 |
+|---|---|
+| `strategies/wyckoff_events.py` | 新增纯计算模块（不取数、不推送、不依赖 LLM/DataHub）：摆动点确认、区间锚定、事件链推进、结构失效、量度目标；输入支持 DataFrame / dict / list[dict]，量能列接受 vol/volume/amt |
+| `strategies/flow_diag_lib.py` | `verdict_a(r, bars=None, flow=None)`：传 `bars` 时追加 `r['wk'] / r['wk_grade'] / r['wk_phase'] / r['wk_targets'] / r['tag_wk']`；**`tag_a` 与返回值完全不变** |
+| `strategies/industry_pipeline.py` | `wyckoff_tag()` 用行业指数自身 K 线跑事件链，返回体并列 `wk / tag_wk / wk_targets`；`tag`、`why` 原逻辑未动 |
+| `tests/test_wyckoff_events.py` | 新增 8 个用例，逐条钉住 8 项判断（含失效留档、量能取事件当根、趋势前置、资金只做确认位） |
+| `docs/wyckoff_events.md` | 新增口径文档：事件定义、失效规则、量度目标、非重绘说明与已知限制 |
+
+**为什么**：旧口径只能判「当下像不像」，判不了「结构走到哪一步、还能不能续」。补事件链后可回答三件旧口径答不了的事：① 现在是 A/B/C/D/E 哪一段；② 这次假跌破到底收回来了没有（否则每次破位都算 Spring）；③ 买点该拿什么目标位。
+
+**口径要点**：① 非重绘——事件在右侧 `pivot_right` / `recover_bars` 根确认后才计入，不回填历史；② 量能一律取**事件当根**，不用确认根；③ 区间由 SC 低点与 AR 高点锚定，不随滑动窗口漂移；④ 结构被有效跌破即作废并留档（`invalid_history`），不再补标后续事件。
+
+**不影响**：`verdict_a` 不传 `bars` 时逐字节等价；旧调用方 `flow_diag_report.py`、`fund_absorb_daily.py`、`fund_flow_daily.py` 零改动。
+
 ## 2026-12-02（后续·3）
 
 ### fix(topo): 缓存目录 env 归一化 + `_panel_dirs()` 按归一化路径去重

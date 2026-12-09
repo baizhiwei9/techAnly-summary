@@ -495,7 +495,30 @@ def stage_a(topn=10):
     return out
 
 
-def verdict_a(r):
+def _wyckoff_events_of(r, bars, flow=None):
+    """威科夫事件链判定（可选增强）：失败一律返回 None，不影响原判定。"""
+    try:
+        import wyckoff_events as W
+    except Exception:
+        try:
+            from . import wyckoff_events as W      # 作为包导入时
+        except Exception:
+            return None
+    try:
+        if flow is None:
+            flow = {}
+        if "netmain" not in flow and r.get("netmain") is not None:
+            flow["netmain"] = r.get("netmain")
+        if "up_down_ratio" not in flow:
+            up, dn = r.get("up"), r.get("dn")
+            if up is not None and dn:
+                flow["up_down_ratio"] = up / dn
+        return W.analyze(bars, flow=flow or None)
+    except Exception:
+        return None
+
+
+def verdict_a(r, bars=None, flow=None):
     """吸筹 / 派发 / 换筹 / 无法判断 + 资金性质
 
     判定优先级（先派发后吸筹，避免高位被算成吸筹）：
@@ -507,6 +530,12 @@ def verdict_a(r):
       P6 换筹: 低位缩量下跌(洗盘)      ar<0.9 且 pos<40
       P7 换筹: 缩量横盘                ar<1.0 且 |p|<1.5
       否则 无法判断
+
+    **可选增强（2026-12-10 威科夫事件链）**：传入该标的日线 ``bars`` 时，
+    额外调用 ``wyckoff_events.analyze`` 做 A–E 阶段事件链判定，结果写入
+    ``r['wk'] / r['wk_grade'] / r['wk_phase'] / r['wk_targets'] / r['tag_wk']``。
+    **原 ``tag_a`` 与返回值完全不变**（旧调用方零影响）；``flow`` 透传给事件链
+    的资金确认位，不传则用本行自身的 netmain / 涨跌家数比。
     """
     p, ar, posp = r['pct1d'], r['amt_ratio'], r['pos']
     up, dn = r.get('up', 0), r.get('dn', 0)
@@ -543,6 +572,19 @@ def verdict_a(r):
         nature = '短钱主导'
     else:
         nature = '混合'
+
+    if bars is not None:
+        wk = _wyckoff_events_of(r, bars, flow)
+        if wk is not None:
+            try:
+                import wyckoff_events as _W
+            except Exception:
+                from . import wyckoff_events as _W
+            r['wk'] = wk
+            r['wk_grade'] = wk.get('grade')
+            r['wk_phase'] = wk.get('phase_cn')
+            r['wk_targets'] = wk.get('targets')
+            r['tag_wk'] = _W.combine_tag(tag, wk)
     return tag, nature
 
 
