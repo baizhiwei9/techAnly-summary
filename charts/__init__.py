@@ -62,7 +62,7 @@ _LAZY = {
 
 __all__ = list(_LAZY.keys()) + [
     "chan_fractal", "chan_vwap", "chan_ma", "buypoint",
-    "topology", "terrain", "compare", "common", "trend_panel", "wyckoff",
+    "topology", "terrain", "compare", "common", "trend_panel",
 ]
 
 

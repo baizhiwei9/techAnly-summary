@@ -8,7 +8,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `universe.py` | 有色 / 黑色 / 农产品 / 化工 共 33 个主连合约 |
+| `universe.py` | 有色 / 黑色 / 农产品 / 化工 / 能源 共 34 个主连合约 |
 | `types.py` | 统一信号 `AlgoSignal`：品种、板块、周期、多空、算法、依据 |
 | `adapters.py` | 9 个算法适配器 + 注册表 |
 | `runner.py` | 取数（线程池）+ 多进程过滤（进程池，整轮超时） |
@@ -40,8 +40,11 @@
 # 仓库根目录执行；小波/AC-VMD 需要 ak-library
 export PYTHONPATH=$PWD:/path/to/ak-library
 
-# 四大板块全部跑一遍（约 6 秒，33 品种 × 9 算法）
+# 五大板块全部跑一遍（约 6 秒，34 品种 × 9 算法）
 python3 -m chanlun.multiscale.monitor.algo_lib.demo
+
+# 指定级别（15m / 1h / daily），默认 15m
+python3 -m chanlun.multiscale.monitor.algo_lib.demo --timeframe 1h
 
 # 只跑有色+黑色，指定算法
 python3 -m chanlun.multiscale.monitor.algo_lib.demo \

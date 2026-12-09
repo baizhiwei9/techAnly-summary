@@ -234,6 +234,7 @@ class ChanlunStrategy:
 
     def check_sell_signals(self, bars, ma_dict, t):
         """检查卖出/做空信号"""
+        ma5 = ma_dict["ma5"]
         ma20 = ma_dict["ma20"]
         ma40 = ma_dict["ma40"]
         ma80 = ma_dict["ma80"]
@@ -270,7 +271,7 @@ class ChanlunStrategy:
 
         return sell_signal, signal_desc
 
-    def analyze(self, bars):
+    def analyze(self, bars, position=None):
         """
         分析缠论信号
         返回: {
@@ -278,6 +279,11 @@ class ChanlunStrategy:
             "signal_type": "二买"/"三买"/"止损"/"二卖"/"三卖"/"",
             "details": {...}
         }
+
+        position 语义（默认 None = 无持仓语义）：
+          · None：不知道持仓 → 跳过止损，但卖出/做空判定照常执行，
+                  供无状态调用方（如 algo_lib 适配器）取空头信号；
+          · 显式传 0/正数：与旧行为一致 —— 只有 position > 0 才先止损再判卖出。
         """
         result = {
             "strategy": "缠论",
@@ -285,6 +291,10 @@ class ChanlunStrategy:
             "signal_type": "",
             "details": {}
         }
+
+        if position is not None:
+            self.position = int(position)
+        held = None if position is None else self.position > 0
 
         if len(bars) < 100:
             return result
@@ -315,8 +325,8 @@ class ChanlunStrategy:
             "ma80": ma80[-1] if ma80 else 0,
         }
 
-        # 如果有持仓，先检查止损
-        if self.position > 0:
+        # 如果有持仓，先检查止损（无持仓语义 held=None 时跳过止损，但卖出判定照常）
+        if held:
             stop_loss, stop_reason = self.check_stop_loss(bars, ma_dict, t)
             if stop_loss:
                 result["signal"] = "平仓"
@@ -324,7 +334,8 @@ class ChanlunStrategy:
                 result["details"]["stop_reason"] = stop_reason
                 return result
 
-            # 检查卖出信号
+        # 检查卖出信号：有持仓（先止损过了）或无持仓语义都要判，否则空头一侧永远不出信号
+        if held is not False:
             sell_signal, sell_desc = self.check_sell_signals(bars, ma_dict, t)
             if sell_signal:
                 result["signal"] = "卖出"

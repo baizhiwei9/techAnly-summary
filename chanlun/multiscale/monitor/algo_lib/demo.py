@@ -1,9 +1,10 @@
-"""四大板块 15m 统一过滤演示。
+"""五大板块 15m / 1h / daily 统一过滤演示。
 
 用法（仓库根目录）：
     python3 -m chanlun.multiscale.monitor.algo_lib.demo                    # 全部板块
     python3 -m chanlun.multiscale.monitor.algo_lib.demo --sectors 有色,黑色  # 指定板块
     python3 -m chanlun.multiscale.monitor.algo_lib.demo --algos 威科夫,小波  # 指定算法
+    python3 -m chanlun.multiscale.monitor.algo_lib.demo --timeframe 1h     # 指定级别
 
 默认只在内存里算完直接打印，不落任何中间文件、不发送飞书；
 需要保留结果时显式传 --card-out / --json-out。
@@ -18,14 +19,16 @@ from pathlib import Path
 from . import config  # noqa: F401
 from .adapters import ALGORITHMS
 from .card import build_feishu_card, build_markdown
-from .runner import fetch_items, run_filter
+from .runner import TIMEFRAMES, fetch_items, run_filter
 from .universe import SECTOR_ORDER
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="期货 15m 多算法统一过滤")
+    parser = argparse.ArgumentParser(description="期货多级别多算法统一过滤")
     parser.add_argument("--sectors", default=",".join(SECTOR_ORDER),
-                        help="逗号分隔：有色,黑色,农产品,化工")
+                        help="逗号分隔：%s" % ",".join(SECTOR_ORDER))
+    parser.add_argument("--timeframe", default="15m", choices=list(TIMEFRAMES),
+                        help="K 线级别，默认 15m（可选 %s）" % "/".join(TIMEFRAMES))
     parser.add_argument("--algos", default=",".join(ALGORITHMS),
                         help="逗号分隔算法名，默认全部")
     parser.add_argument("--workers", type=int, default=8, help="进程池大小")
@@ -44,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"未知算法: {unknown}，可选: {list(ALGORITHMS)}", file=sys.stderr)
         return 2
 
-    items, fetch_errors = fetch_items(sectors)
+    items, fetch_errors = fetch_items(sectors, timeframe=args.timeframe)
     bar_time = ""
     if items:
         bar_time = str(items[0]["bars"][-1].get("datetime", ""))

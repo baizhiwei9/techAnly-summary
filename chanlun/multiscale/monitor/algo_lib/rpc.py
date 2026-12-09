@@ -19,7 +19,7 @@ from typing import Any
 
 from .adapters import ALGORITHMS
 from .card import aggregate_rows, build_feishu_card, table_rows
-from .runner import fetch_items, run_filter
+from .runner import TIMEFRAMES, fetch_items, run_filter
 from .universe import SECTOR_ORDER
 
 MAX_LINE = 32 * 1024 * 1024
@@ -52,8 +52,12 @@ def handle_request(req: dict) -> tuple[dict, bool]:
     unknown = [a for a in algos if a not in ALGORITHMS]
     if unknown:
         return {"ok": False, "error": f"unknown algos: {unknown}"}, False
+    timeframe = str(req.get("timeframe") or "15m")
+    if timeframe not in TIMEFRAMES:
+        return {"ok": False,
+                "error": f"unknown timeframe: {timeframe}, choices: {list(TIMEFRAMES)}"}, False
 
-    items, fetch_errors = fetch_items(sectors)
+    items, fetch_errors = fetch_items(sectors, timeframe=timeframe)
     bar_time = str(items[0]["bars"][-1].get("datetime", "")) if items else ""
     result = run_filter(
         items, algos=algos,
@@ -142,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--client", action="store_true", help="客户端模式")
     ap.add_argument("--filter", action="store_true", help="客户端发起一次过滤")
     ap.add_argument("--sectors", default=",".join(SECTOR_ORDER))
+    ap.add_argument("--timeframe", default="15m", choices=list(TIMEFRAMES),
+                    help="K 线级别，默认 15m（可选 %s）" % "/".join(TIMEFRAMES))
     ap.add_argument("--algos", default=",".join(ALGORITHMS))
     ap.add_argument("--ping", action="store_true")
     args = ap.parse_args(argv)
@@ -158,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
             "type": "filter",
             "sectors": [s.strip() for s in args.sectors.split(",") if s.strip()],
             "algos": [a.strip() for a in args.algos.split(",") if a.strip()],
+            "timeframe": args.timeframe,
             "with_card": False,
         }, args.host, args.port, timeout=180.0)
         print(json.dumps({k: v for k, v in resp.items()}, ensure_ascii=False, indent=2)[:12000])
