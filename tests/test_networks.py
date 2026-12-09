@@ -1,0 +1,82 @@
+# -*- coding: utf-8 -*-
+"""charts.networks 单元测试：Ricci / TDA / 组合诊断。"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from charts.networks import (
+    market_network_diagnostics,
+    persistent_homology,
+    ricci_curvature,
+    spillover_adjacency,
+    spillover_diagnostics,
+)
+
+
+def _theta(n=6, seed=3):
+    rng = np.random.default_rng(seed)
+    M = rng.uniform(2, 25, (n, n))
+    np.fill_diagonal(M, 40.0)
+    M /= M.sum(axis=1, keepdims=True) / 100.0
+    return pd.DataFrame(M, index=[f"a{i}" for i in range(n)],
+                        columns=[f"a{i}" for i in range(n)])
+
+
+def test_spillover_adjacency_shape():
+    th = _theta()
+    g = spillover_adjacency(th.to_numpy())
+    n = len(th)
+    assert g["W"].shape == (n, n)
+    assert np.allclose(np.diag(g["W"]), 0.0)
+    assert g["A"].sum() > 0
+    assert np.isfinite(g["D"]).all()
+    # 图必须连通，否则最短路无意义
+    assert g["A"][0, 0] == 0
+
+
+def test_ricci_curvature():
+    pytest.importorskip("networkx")
+    pytest.importorskip("scipy")
+    th = _theta()
+    res = ricci_curvature(th.to_numpy(), names=list(th.index))
+    assert res["available"] is True
+    assert set(res["node_kappa"]) == set(th.index)
+    assert res["edges"]
+    assert 0.0 <= res["density"] <= 1.0
+
+
+def test_persistent_homology():
+    pytest.importorskip("ripser")
+    th = _theta(seed=5)
+    g = spillover_adjacency(th.to_numpy())
+    D = 1.0 - g["W"]
+    np.fill_diagonal(D, 0.0)
+    res = persistent_homology(D)
+    assert res["available"] is True
+    assert res["beta0"] >= 1
+    assert res["h1_count"] >= 0
+
+
+def test_spillover_diagnostics_degrades_gracefully():
+    th = _theta()
+    res = spillover_diagnostics(th.to_numpy(), list(th.index), with_flow=False)
+    assert res["directed"]["net"]
+    assert "ricci" in res and "tda" in res
+
+
+def test_market_network_diagnostics():
+    # 静态 GFEVD 已迁到私有 aklib；公开 CI 无该依赖时跳过。
+    pytest.importorskip("aklib.matrix")
+    rng = np.random.default_rng(9)
+    n_obs, k = 180, 5
+    f = rng.normal(0, 0.01, (n_obs, 1))
+    load = rng.uniform(0.2, 1.0, (1, k))
+    R = f @ load + rng.normal(0, 0.005, (n_obs, k))
+    df = pd.DataFrame(R, columns=[f"s{i}" for i in range(k)],
+                      index=pd.bdate_range("2026-01-01", periods=n_obs))
+    res = market_network_diagnostics(df, with_tda=False)
+    assert res["n_obs"] == n_obs
+    assert 0 <= res["tci"] <= 100
+    assert "rmt" in res and res["rmt"]["N"] == k

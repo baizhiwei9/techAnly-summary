@@ -1,25 +1,31 @@
 # 小波·多尺度策略（wavelet）
 
-分支 `wavelet_day` 引入的第五套口径。原部署在
-`云主机的开发环境/wavelet_strategy/`，这里做的是**归档 + 去敏**，
-策略公式一个字没改。
-
-## 一、它是什么
-
 用**因果小波（causal wavelet）**把价格序列分解到多个尺度，取低频趋势 + 周线过滤，
 再叠一层缠论分型底判断，输出 ETF / 期货的多空信号与仓位。
+
+## 一、结构：应用层在本仓，算法在 aklib
+
+小波纯计算已迁到私有计算库 **`ak-library`**（`aklib.wavelet`）。本目录只保留
+取数、状态、推送与小波策略的薄适配层：
 
 | 模块 | 作用 |
 |---|---|
 | `signal_monitor.py` | 实盘信号监控入口：扫 ETF + 白银期货，状态持久化，新信号推飞书 |
-| `strategies/wavelet_portfolio_v4.py` | ETF 组合：`build_sig_single` / `causal_wt` / `chan_bottom_strength` |
-| `strategies/wavelet_futures_v5.py` | 期货日线：`build_sig_futures_v5` / `backtest_futures_v5` |
-| `strategies/wavelet_futures_1h.py` | 期货 1 小时：**模块存在，当前停用** |
-| `strategies/wavelet_structure*.py` | 早期结构版（v1/v2/v3），保留作对照 |
-| `strategies/wavelet_futures_stop.py` / `_v3` / `_v4` | 期货止损与历史版本 |
-| `acvmd_layer.py` | **AC1-VMD 趋势层**（独立模块，不挂主报告）：小波包分解 + VMD 重构，按 vol20 阈值判 regime |
+| `aklib_bridge.py` | 对 `aklib` 的薄适配：**import 时不加载 aklib**，调用算法时才导入；未安装时给出明确安装提示 |
+| `acvmd_layer.py` | **AC1-VMD 趋势层**（独立应用模块，不挂主报告） |
+| `run_monitor.sh` | crontab 包装 |
 
-> 目录：`wavelet/strategies/` 下是各版本策略模块；`acvmd_layer.py` 在 `wavelet/` 根下。
+算法真源（私有仓 `ak-library`）：
+
+| 算法 | 位置 |
+|---|---|
+| ETF 组合：`build_sig_single` / `causal_wt` / `chan_bottom_strength` | `aklib/wavelet/strategies/wavelet_portfolio_v4.py` |
+| 期货日线：`build_sig_futures_v5` / `backtest_futures_v5` | `aklib/wavelet/strategies/wavelet_futures_v5.py` |
+| 成交量 6 层 DWT 诊断：`diagnose` | `aklib/wavelet/vol.py` |
+| AC1-VMD：`layer` | `aklib/wavelet/acvmd.py` |
+
+> 1 小时期货变体（`wavelet_futures_1h.py`）已删除，期货只保留日线 v5。
+> 早期 v1–v4 策略模块也已删除，统一由 aklib 维护。
 
 ## 二、级别：日线 / 周线，不是 15 分钟
 
@@ -27,7 +33,6 @@
 |---|---|---|---|
 | 510300 / 159915 / 510500 ETF | 日线 | 周线（`weekly_w=30`, `weekly_level=3`） | ❌ 不支持 |
 | AG 白银期货 | 日线（v5） | 周线 | ❌ 不支持 |
-| AG 白银期货 | 1 小时（`wavelet_futures_1h.py`） | 日线趋势过滤 | ⚠️ 模块在，监控里已注释停用 |
 
 **为什么不套 15 分钟**：`db4 / level=4 / weekly_w=30` 这组参数是按日线尺度定的，
 直接搬到 15 分钟会把「周线过滤」变成「半天过滤」，信号含义完全变了。
@@ -35,19 +40,23 @@
 
 ## 三、运行
 
-**本目录是所有小波逻辑的唯一真源**。调用方（precious-task 模拟盘、统一监控流水线）
-不得再复制一份 `strategies/`，统一从本仓库导入 `wavelet.strategies.*`。
-
 ```bash
+# 需要同时能 import techAnly-summary 与 ak-library
+export PYTHONPATH=/path/to/techAnly-summary:/path/to/ak-library
+
 # 手动跑一次（仓库根目录）
-PYTHONPATH=/path/to/techAnly-summary python3 -m wavelet.signal_monitor
+python3 -m wavelet.signal_monitor
 
 # crontab（工作日 5 次：10:15 / 11:35 / 14:15 / 15:10 / 22:15）
 15 10 * * 1-5 /path/to/wavelet/run_monitor.sh >> /var/log/wavelet_signal_monitor.log 2>&1
 ```
 
-依赖：`numpy pandas pywt akshare requests`，推送另需 `lark-cli`（可选）。
-交易日判断复用 `chanlun/multiscale/monitor/trading_calendar.py`，不再单独维护日历。
+依赖：`numpy pandas pywt akshare requests`（小波算法由 aklib 提供），
+推送另需 `lark-cli`（可选）。交易日判断复用
+`chanlun/multiscale/monitor/trading_calendar.py`，不再单独维护日历。
+
+> 未安装 aklib 时，`signal_monitor.py` 仍可正常导入（例如只跑状态 / 推送逻辑），
+> 只有真正调用小波算法时才抛 `ModuleNotFoundError` 并提示安装路径。
 
 ## 四、环境变量（去敏后唯一配置入口）
 

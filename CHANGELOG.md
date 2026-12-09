@@ -40,6 +40,31 @@
 
 **不影响**：`grade` / `phase` / `events` / `targets` 等既有字段语义不变；`verdict` 为纯新增字段，旧调用方无需改动。
 
+## 2026-12-09
+
+### fix(algo_lib/monitor/wyckoff): #66 复核五条（静默 15m / 缠论空头不可达 / 双套 z / charts.__all__ / 板块数）
+
+| 文件 | 改动 |
+|---|---|
+| `chanlun/multiscale/monitor/algo_lib/runner.py` | `fetch_items` 对未知 timeframe 直接 `raise ValueError`（列可选值），不再静默回退 15m 却把原字符串写进 item；新增 `TIMEFRAMES` 常量 |
+| `chanlun/multiscale/monitor/algo_lib/demo.py` | 新增 `--timeframe {15m,1h,daily}`（默认 15m）并透传给 `fetch_items`；`--sectors` help 从 `SECTOR_ORDER` 生成 |
+| `chanlun/multiscale/monitor/algo_lib/rpc.py` | 过滤请求读 `req["timeframe"]`（缺省 15m），未知级别返回 `ok:false`；客户端加 `--timeframe` 并透传 |
+| `chanlun/multiscale/monitor/strategy_chanlun.py` | ① `analyze(bars, position=None)`：None=无持仓语义（跳过止损、卖出照常判），显式传持仓仍先止损再判卖出；② `check_sell_signals` 里未定义的 `ma5` 改从 `ma_dict` 取（原来一进条件 1 就 NameError） |
+| `wyckoff/logic.py` / `wyckoff/__init__.py` | 新增兼容入口 `apply_volume_z(bars)` / `load_result(path)`：外部脚本可读 result.json 后按 logic 口径重算 z60/z120/pos120（含 σ 地板），旧值留在 `_z_legacy` |
+| `wyckoff/README.md` / `algo_lib/README.md` | 说明兼容入口与「生产链路仍需外部改造」；板块数改 5 板块 34 合约 |
+| `charts/__init__.py` | `__all__` 去掉不存在的子模块 `"wyckoff"`（懒加载映射 `plot_wyckoff→wyckoff_chart` 保留） |
+| `chanlun/multiscale/monitor/algo_lib/universe.py` | docstring 改「五大板块（含能源）」 |
+| `tests/test_algo_lib_runner.py` | 新增：级别白名单、未知级别 ValueError、合法级别写进 item、RPC 拒绝未知级别、SECTORS=5 板块 34 合约 |
+| `tests/test_strategy_chanlun_sell.py` | 新增：无持仓语义出「卖出」、显式 0 保持旧行为、显式持仓先止损、适配器出「空」 |
+| `tests/test_charts_all.py` | 新增：`charts.__all__` 全部可取（子进程跑，避免拉入 matplotlib 污染 sys.modules 断言） |
+| `tests/test_wyckoff_logic.py` | 新增两条：`load_result` 重算 z 与 `analyse` 同输入同输出、K 线不足的 row 标 `_z_recalc=False` |
+
+**为什么**（issue #66）：① 未知级别静默按 15m 取数 → 级别标签、窗口、数据三者互相矛盾，且 CLI/RPC 入口根本传不进级别；② 适配器每次新建 `ChanlunStrategy()`、`position` 恒 0，卖出/止损整段被 `if self.position > 0` 门控 → 15m 卡片空头一侧永远缺失；③ `wyckoff/logic.py` 号称唯一实现，但生产吸筹链路（`strategies/wyckoff_buypoint_v2.py`）仍读 optstack 侧 `result.json`，两套 z 并存、#60 的 σ 地板修复只落在新实现；④ `charts.__all__` 列了不存在的 `"wyckoff"`，`from charts import *` 会整体抛 AttributeError；⑤ 原油并入后已是 5 板块 34 合约，文档/help 仍写「四大板块 33 个」。
+
+**未覆盖**（如实说明）：生产吸筹链路的分析脚本 `wyckoff_today_analyze.py` 在 optstack 仓，不在本库，本 PR 只补了 `apply_volume_z()` / `load_result()` 兼容入口与对照测试，**口径统一仍需外部脚本改调**；`strategies/wyckoff_buypoint_v2.py` 与其副本 `misc/engine/wyckoff_buypoint_v2.py` 未改。
+
+**不影响**：卡片级别标签（`15m/1h/daily`）与小波窗口按级别选择、`chanlun_fractal` 的 `tf_id` 均未动；`analyze()` 不传 position 的调用方（`chan_trend_Strategy.py` 等）现在会拿到此前被门控掉的「卖出」，这是本次要修的行为。
+
 ## 2026-12-02（后续·3）
 
 ### fix(topo): 缓存目录 env 归一化 + `_panel_dirs()` 按归一化路径去重

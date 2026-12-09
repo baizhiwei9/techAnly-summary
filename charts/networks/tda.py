@@ -1,0 +1,176 @@
+# -*- coding: utf-8 -*-
+"""持久同调（TDA）与相关矩阵拓扑，复用 :mod:`topology.topolib`。
+
+``ripser`` 为可选依赖（``pip install ripser``）；缺失时函数抛
+ImportError 或返回 ``available=False``，不影响其余网络诊断。
+"""
+from __future__ import annotations
+
+from typing import Optional, Sequence
+
+import numpy as np
+
+__all__ = ["persistent_homology", "market_topology"]
+
+
+def _check_distance(D) -> np.ndarray:
+    D = np.asarray(D, dtype=float)
+    if D.ndim != 2 or D.shape[0] != D.shape[1]:
+        raise ValueError("distance 必须是方阵")
+    D = np.nan_to_num(D, nan=0.0, posinf=0.0, neginf=0.0)
+    D = np.clip(0.5 * (D + D.T), 0.0, None)
+    np.fill_diagonal(D, 0.0)
+    return D
+
+
+def persistent_homology(
+    distance,
+    *,
+    maxdim: int = 1,
+    threshold: Optional[float] = None,
+) -> dict:
+    """对距离矩阵跑 Vietoris–Rips 持久同调，返回 H0/H1 摘要。
+
+    ``threshold`` 默认取非对角距离中位数，用于给出该尺度下的 β0/β1；
+    ``beta1_long`` 沿用 :func:`topology.topolib.run_topo` 的口径：
+    H1 生存期超过非对角距离 P75 的环视为「长寿命结构环」。
+    """
+    try:
+        from ripser import ripser
+    except ImportError as exc:
+        raise ImportError("持久同调需要 ripser（pip install ripser）") from exc
+
+    D = _check_distance(distance)
+    n = D.shape[0]
+    if n < 4:
+        return {"available": False, "reason": "节点不足（<4）"}
+    iu = np.triu_indices(n, 1)
+    dvec = D[iu]
+    tau = float(np.median(dvec)) if threshold is None else float(threshold)
+    p75 = float(np.percentile(dvec, 75))
+
+    dgms = ripser(D, distance_matrix=True, maxdim=maxdim)["dgms"]
+    h0 = np.asarray(dgms[0], dtype=float)
+    inf0 = int(np.sum(~np.isfinite(h0[:, 1])))
+    finite0 = h0[np.isfinite(h0[:, 1])]
+    h0_merge_max = float(finite0[:, 1].max()) if len(finite0) else 0.0
+
+    h1 = np.asarray(dgms[1], dtype=float) if len(dgms) > 1 else np.empty((0, 2))
+    holes = []
+    for birth, death in h1:
+        dinf = not np.isfinite(death)
+        dd = float(dvec.max() * 1.2) if dinf else float(death)
+        life = dd - float(birth)
+        holes.append({
+            "birth": round(float(birth), 4),
+            "death": None if dinf else round(float(death), 4),
+            "lifetime": round(life, 4),
+        })
+    holes.sort(key=lambda x: x["lifetime"], reverse=True)
+    long_holes = [h for h in holes if h["lifetime"] > p75]
+    finite_h1 = [h for h in holes if h["death"] is not None]
+
+    A = ((D <= tau) & (~np.eye(n, dtype=bool))).astype(int)
+    # β1 近似：环的独立数 = 边数 - 节点数 + 连通块数
+    edges = int(A.sum() // 2)
+    comp = _component_count(A)
+    beta1 = max(0, edges - n + comp)
+
+    return {
+        "available": True,
+        "n": int(n),
+        "threshold": round(tau, 4),
+        "p75": round(p75, 4),
+        "beta0": int(comp),
+        "beta1_at_threshold": int(beta1),
+        "h0_merge_radius": round(h0_merge_max, 4),
+        "h1_count": int(len(holes)),
+        "h1_finite_count": int(len(finite_h1)),
+        "beta1_long": int(len(long_holes)),
+        "long_holes": long_holes[:5],
+        "top_holes": holes[:5],
+    }
+
+
+def _component_count(A) -> int:
+    n = len(A)
+    seen = [False] * n
+    c = 0
+    for i in range(n):
+        if seen[i]:
+            continue
+        c += 1
+        stack = [i]
+        while stack:
+            u = stack.pop()
+            if seen[u]:
+                continue
+            seen[u] = True
+            stack += [v for v in range(n) if A[u, v] and not seen[v]]
+    return c
+
+
+def market_topology(
+    corr,
+    names: Optional[Sequence[str]] = None,
+    *,
+    maxdim: int = 1,
+    verbose: bool = False,
+) -> dict:
+    """相关矩阵拓扑：中位数阈值图 + Ricci + H0/H1（复用 ``run_topo``）。
+
+    适合回答「这批资产是不是挤成一团 / 有几个独立社区 / 有没有长寿命环」。
+    """
+    try:
+        from topology.topolib import run_topo
+    except ImportError as exc:
+        raise ImportError(
+            "拓扑分析需要 ripser + scipy + networkx"
+        ) from exc
+
+    C = np.asarray(corr, dtype=float)
+    if C.ndim != 2 or C.shape[0] != C.shape[1]:
+        raise ValueError("corr 必须是方阵")
+    C = np.nan_to_num(C, nan=0.0)
+    C = np.clip(0.5 * (C + C.T), -1.0, 1.0)
+    np.fill_diagonal(C, 1.0)
+    n = len(C)
+    nm = ([str(x) for x in names] if names is not None
+          else [f"x{i}" for i in range(n)])
+    if len(nm) != n:
+        raise ValueError("names 数量与相关矩阵维度不一致")
+    try:
+        res = run_topo(C, nm, tag="networks", verbose=verbose)
+    except ImportError as exc:
+        return {"available": False, "reason": f"缺少依赖：{exc}"}
+
+    node_k = {}
+    raw = res.get("node_k", [])
+    for i in range(n):
+        v = raw[i] if i < len(raw) else np.nan
+        node_k[nm[i]] = (None if not np.isfinite(v) else round(float(v), 4))
+    holes = []
+    for b, d, life in res.get("holes", []):
+        holes.append({
+            "birth": round(float(b), 4),
+            "death": None if d is None else round(float(d), 4),
+            "lifetime": round(float(life), 4),
+        })
+    if maxdim < 1:
+        holes = []
+    return {
+        "available": True,
+        "tau": round(float(res["tau"]), 4),
+        "p75": round(float(res["p75"]), 4),
+        "beta0": int(res["beta0"]),
+        "beta1_long": int(res["beta1_long"]) if maxdim >= 1 else 0,
+        "holes": holes,
+        "global_kappa": None if not np.isfinite(res["gk"])
+        else round(float(res["gk"]), 4),
+        "node_kappa": node_k,
+        "clusters": res.get("clusters", {}),
+        "cluster_kappa": res.get("cluster_k", {}),
+        "edge_count": int(res.get("edge", 0)),
+        "density": round(float(res.get("dens", 0.0)), 4),
+        "corr_mean": round(float(res.get("corr_mean", np.nan)), 4),
+    }

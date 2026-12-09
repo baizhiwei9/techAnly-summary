@@ -120,6 +120,8 @@ python3 chanlun/ma/chan_ma_chart.py --target 中证500 --n 300
 | `misc/core/notify.py` | **告警通知注册表**：库内只触发、通道由调用方注册（零内置通道，可公开） | `register` / `emit` / `emit_bool` / `autoload`，见附录 A |
 | `misc/core/mailer.py` | 通用 SMTP 工具（收发件人脱敏输出） | 见附录 A |
 | `charts/*` | 画图统一层：K线、买点、缠论、VWAP、拓扑、对比、网格 | `charts/registry.py` 注册表 |
+| `analytics/*` | 通用量化原语：高阶矩 / GFEVD / TVP-VAR / QVAR / 信号 / 成对 / 日内技术状态 | `realized_moments` `fit_tvpvar_connectedness` `technical_snapshot` |
+| `charts/networks/*` | 网络分析统一收口：连通性 + RMT + Ollivier-Ricci 曲率 + 持久同调 H0/H1 | `spillover_diagnostics` `ricci_curvature` `persistent_homology` |
 | `smc/*` | SMC 多资产模拟交易引擎（结构/回测/DB/通知/飞书） | `smc_core` `smc_engine` `smc_db` |
 | `topology/*` | SPD 流形 + TDA + 里奇曲率；`run.py` 为统一入口 | `spd.compute` `run.main` |
 | `wavelet/*` | AC1-VMD 趋势层、小波信号监控（独立模块） | 见附录 A |
@@ -494,6 +496,16 @@ python3 chanlun/ma/chan_ma_chart.py --target 中证500 --n 300
 | `layer(df)` | AC1-VMD 单标的一层；返回 dict（view 取 多/空/震荡） |
 | `main()` | — |
 
+### `wavelet/aklib_bridge.py`
+> 小波计算对私有库 `aklib` 的薄适配层；import 时不加载 aklib，调用时才导入并给出缺包提示。
+
+| 接口 | 签名 | 说明 |
+|---|---|---|
+| `build_sig_single(...)` | — | ETF 日线信号（`aklib.wavelet.strategies.wavelet_portfolio_v4`） |
+| `build_sig_futures_v5(df, **params)` | — | 期货日线信号（`aklib.wavelet.strategies.wavelet_futures_v5`） |
+| `causal_wt(...)` / `chan_bottom_strength(...)` | — | 因果小波 / 底分型强度 |
+| `diagnose(...)` / `layer(...)` | — | 成交量诊断 / AC1-VMD 趋势层 |
+
 ### `wavelet/signal_monitor.py`
 > 小波策略实盘信号监控
 
@@ -501,7 +513,6 @@ python3 chanlun/ma/chan_ma_chart.py --target 中证500 --n 300
 |---|---|---|
 | `fetch_etf_data(code, market='sh', days=500)` | 获取ETF日线数据（本地parquet新鲜则用 → **data_hub etf_daily** → AKShare 兜底） |
 | `fetch_futures_data(symbol='AG', days=800)` | 获取期货主力连续日线 |
-| `fetch_futures_1h_data(symbol='AG', days=200)` | 获取期货1小时K线 |
 | `detect_etf_signals(df, params, code, name)` | 检测ETF信号变化 |
 | `detect_futures_signals(df, params, symbol, name)` | 检测期货信号变化 |
 | `load_state()` | 加载上次运行状态 |
@@ -512,8 +523,6 @@ python3 chanlun/ma/chan_ma_chart.py --target 中证500 --n 300
 | `build_etf_signal_card(info, action, price)` | 构建ETF信号卡片 |
 | `build_futures_signal_card(info, action, price)` | 构建期货信号卡片 |
 | `build_status_summary(state)` | 构建持仓汇总卡片 — 多/空分栏格式，每个策略按条目列 |
-| `detect_futures_1h_signals(df_1h, df_daily, symbol, name)` | 检测1小时级别期货信号变化 |
-| `build_futures_1h_signal_card(info, action, price)` | 构建期货1小时级别信号卡片 |
 | `run_monitor()` | — |
 | `export_signals_for_consensus(state)` | 把小波最新信号导出到共享JSON，供缠论分型版/统一流水线读取合并 |
 
