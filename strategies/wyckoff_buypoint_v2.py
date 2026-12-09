@@ -3,7 +3,7 @@
 """盘中吸筹买点分析 v2 —— 威科夫吸筹 → 技术分析汇总四层过滤 → Top10 行业 → Top20 个股 → 出图
 
 大佬 2026-11-10 口径（替换旧版 wyckoff_acc_buy_push.py）：
-  ① **先用威科夫判吸筹**（口径完全沿用 bin/wyckoff_today_analyze.py，一个字没改）
+  ① **先用威科夫判吸筹**（z 与归类由本仓 wyckoff.logic 统一重算，见 load_wyckoff）
      「你原先怎么判断吸筹还是判断吸筹？我只不过让你用这个技术分析汇总那几个东西来过滤一遍」
   ② 技术分析汇总四层过滤吸筹行业（周线一二三买 / 日线只认三买 / 均线版 / SMC / VWAP）
   ③ 选出 **Top 10 行业**（超过 10 个取前 10，不足 10 个就用剩下的全部）
@@ -99,15 +99,32 @@ def load_wyckoff():
     """读 .cache/wyckoff_today/result.json（由 wyckoff_today_data.py + wyckoff_today_analyze.py 生成）
 
     硬校验：必须是今天算的，否则报错不继续（大佬 2026-10-30 要求）
+
+    2026-12-09：z/归类改由本仓 ``wyckoff.logic.refine_result`` 重算（含 #60 的
+    σ 地板修复）。外部 ``wyckoff_today_analyze.py`` 在 optstack、不在本仓，它自己
+    那套 z 没有地板修复；这里读回后按唯一实现覆盖 z60/z120/pos120 与
+    tag/why/signal，原值留在 ``_z_legacy``/``_tag_legacy`` 便于对比。
+    重算失败则退回原始 JSON（不阻断日报）。
     """
     if not os.path.exists(RESULT):
         raise SystemExit("❌ 缺 %s，先跑 bin/wyckoff_today_data.py + wyckoff_today_analyze.py" % RESULT)
-    d = json.load(open(RESULT, encoding="utf-8"))
     mt = datetime.fromtimestamp(os.path.getmtime(RESULT))
     today = datetime.now().strftime("%Y-%m-%d")
     if mt.strftime("%Y-%m-%d") != today:
         raise SystemExit("❌ result.json 是 %s 的结果，不是今天 %s → 中止（先重跑数据+分析）"
                          % (mt.strftime("%Y-%m-%d"), today))
+    d = None
+    try:
+        if WS not in sys.path:
+            sys.path.insert(0, WS)
+        from wyckoff.logic import refine_result
+        d = refine_result(RESULT)
+    except Exception as exc:                             # noqa: BLE001
+        log("[WARN] wyckoff.logic 重算失败（%s: %s），退回原始 result.json"
+            % (type(exc).__name__, exc))
+    if d is None:
+        with open(RESULT, encoding="utf-8") as f:
+            d = json.load(f)
     return d, mt.strftime("%Y-%m-%d %H:%M")
 
 
