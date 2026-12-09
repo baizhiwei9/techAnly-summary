@@ -381,8 +381,20 @@ def wyckoff_tag(u, mkt_ret_today):
         tag, why = "换筹", "缩量横盘 量比%.2f" % ar
     else:
         why = "无明确量价特征 量比%.2f 位置%.0f%%" % (ar, posp)
+    # 威科夫事件链（2026-12-10 新增）：不改 tag，只并列给出结构结论与量度目标
+    wk_add = {}
+    try:
+        import wyckoff_events as W
+        hi_s, lo_s = u.get("high"), u.get("low")
+        wk = W.analyze({"high": close if hi_s is None else hi_s,
+                        "low": close if lo_s is None else lo_s,
+                        "close": close, "vol": amt})
+        wk_add = {"wk": wk, "wk_grade": wk.get("grade"), "wk_phase": wk.get("phase_cn"),
+                  "wk_targets": wk.get("targets"), "tag_wk": W.combine_tag(tag, wk)}
+    except Exception:
+        wk_add = {}
     return {"tag": tag, "why": why, "pos": posp, "amt_ratio": ar,
-            "pct1d": pct1d, "trend20": trend20}
+            "pct1d": pct1d, "trend20": trend20, **wk_add}
 
 
 # ═══════════════════════════════ 5. 缠论（日线）
