@@ -20,7 +20,7 @@
 
 | 名称 | 来源 | 15m 适配说明 |
 |---|---|---|
-| 威科夫 | `wyckoff/logic.py` `analyse(kind="sector")` | 15m 约 1000 根，满足 ≥251 根 |
+| 威科夫 | `wyckoff/logic.py` `analyse(kind="sector")` | **期货 15m 默认禁用**（回测不稳定），仅日线可用；强制运行需 `WYCKOFF_FORCE_FUTURES_15M=1` |
 | 小波 | `wavelet/aklib_bridge.py` → `aklib.wavelet` | 周线窗口 30 → 6（15m 只有约 10 周）；**缩放口径，尚未重新回测** |
 | AC-VMD | `wavelet/aklib_bridge.py` → `aklib.wavelet` | 只保留可交易方向：多=good+上行；空=good+下行，滤掉 regime=bad 的“假空” |
 | 缠论分型 | `chanlun/multiscale/Strategy/chanlun_fractal_Strategy.py` | `use_gates=False` 才能出 15m 信号；只认最近 16 根 |
@@ -29,6 +29,10 @@
 | 顾比 | `chanlun/multiscale/monitor/strategy_gubi.py` | 直接喂 15m |
 | tsdiff | `chanlun/multiscale/monitor/strategy_tsdiff.py` | 直接喂 15m；`卖出` 记为偏空 |
 | XGBoost | `XGB_MODEL_DIR`（默认 `/root/Desktop/xgboost_models`） | 仅对已有模型的品种生效 |
+
+> 威科夫 15m 闸门：适配器发现标的为期货（内置板块或主连代码）且周期为 15m 时
+> 直接抛 `ValueError`，由 `run_one` 归一成错误文本、不出信号；股票/ETF 的 15m
+> 与期货日线不受影响。
 
 > 小波 / AC-VMD 的计算核在私有仓 `ak-library`：运行前把 ak-library 加进
 > `PYTHONPATH`，或 `pip install -e /path/to/ak-library`；未安装时这两个算法
