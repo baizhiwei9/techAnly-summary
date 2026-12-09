@@ -7,12 +7,21 @@
 """
 from __future__ import annotations
 
+import os
+import re
+
 import numpy as np
 import pandas as pd
 
 from .config import RECENT_BARS
 from .helpers import bars_to_frame, bars_to_indexed, fmt_num, last_bar_time, last_price
 from .types import AlgoSignal
+
+# 期货主连所属板块；15m 威科夫默认禁用，避免分钟级噪声出假信号
+_FUTURES_SECTORS = frozenset({"有色", "黑色", "农产品", "化工", "能源"})
+_FUTURES_SYMBOL_RE = re.compile(r"^[A-Z]{1,2}0$")
+_FUTURES_15M_FORCE_ENV = "WYCKOFF_FORCE_FUTURES_15M"
+_15M_ALIASES = frozenset({"15m", "15min", "15", "m15", "15分钟"})
 
 
 def _import_first(*paths: str):
@@ -51,7 +60,35 @@ def _make(ctx: dict, algo: str, direction: str, reason: str,
 
 
 # ---------------------------------------------------------------- 威科夫
+def _env_truthy(name: str) -> bool:
+    val = str(os.environ.get(name) or "").strip().lower()
+    return val in {"1", "true", "yes", "on", "force"}
+
+
+def _is_futures(symbol, sector) -> bool:
+    if str(sector or "").strip() in _FUTURES_SECTORS:
+        return True
+    return bool(_FUTURES_SYMBOL_RE.match(str(symbol or "").strip().upper()))
+
+
+def _guard_futures_15m(ctx: dict) -> None:
+    """期货 15m 威科夫回测不稳定，默认禁用；强行运行须显式 force。"""
+    tf = str(ctx.get("timeframe") or "").strip().lower()
+    if tf not in _15M_ALIASES:
+        return
+    if not _is_futures(ctx.get("symbol"), ctx.get("sector")):
+        return
+    if _env_truthy(_FUTURES_15M_FORCE_ENV) or bool(ctx.get("force_futures_15m")):
+        return
+    raise ValueError(
+        "威科夫不支持期货 15m：分钟级期货信号回测不稳定（换月/强平污染后胜率和收益均不可持续），"
+        "仅支持日线级。如确需强制运行，设置 %s=1（或 ctx['force_futures_15m']=True）。"
+        % _FUTURES_15M_FORCE_ENV
+    )
+
+
 def wyckoff(bars, ctx):
+    _guard_futures_15m(ctx)
     from wyckoff import logic as W
 
     df = bars_to_frame(bars, date_col="date")
