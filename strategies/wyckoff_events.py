@@ -473,6 +473,56 @@ def _advance(st, p, vx, c, ev):
             ev("LPS", i, px, "缩量 %.2f× 回踩上沿不破 %.2f" % (x, st["high"]))
 
 
+def _verdict(grade, lo, hi, last):
+    """把结构等级映射成「买点 / 卖点 / 观望」与「机会 / 风险」，并给出触发价。
+
+    纯规则映射，不含主观权重；价位全部由已锚定的区间推出，可复算：
+
+    | grade | 买卖点 | 机会/风险 | 触发 |
+    |---|---|---|---|
+    | 确认吸筹 / 初步吸筹 | 买点 | 机会 > 风险 | 上沿（放量站上 + 回踩不破） |
+    | 派发散件 | 卖点未确认 | 风险 > 机会 | 下沿（收盘跌破且 2 根未收回） |
+    | 结构失效 | 卖点（已确认） | 风险 | 已破位，失效位即防守位 |
+    | 观察 | 观望 | 中性 | 区间内不做 |
+    | 无结构 | 无判定 | 无结构 | — |
+    """
+    rng = (hi - lo) if (lo is not None and hi is not None) else 0.0
+    out = {"side": "无判定", "stance": "无结构", "label": "结构不成立，不给买卖点",
+           "action": "等结构形成", "buy_trigger": None, "sell_trigger": None,
+           "defense": None, "targets": None, "dist_up": None, "dist_down": None,
+           "pos_pct": None, "last": round(last, 4) if last is not None else None}
+    if grade == "无结构" or rng <= 0:
+        return out
+
+    up_t, down_t, down_2 = hi + rng, lo - rng, lo - 0.618 * rng
+    dist_up = (hi - last) if last is not None else None
+    dist_down = (last - lo) if last is not None else None
+    pos = ((last - lo) / rng * 100) if (last is not None and rng > 0) else None
+    out.update({"buy_trigger": round(hi, 4), "sell_trigger": round(lo, 4),
+                "targets": {"up": round(up_t, 4), "down": round(down_t, 4),
+                            "down_secondary": round(down_2, 4), "range_height": round(rng, 4)},
+                "dist_up": round(dist_up, 4) if dist_up is not None else None,
+                "dist_down": round(dist_down, 4) if dist_down is not None else None,
+                "pos_pct": round(pos, 2) if pos is not None else None})
+
+    if grade == "结构失效":
+        out.update(side="卖点", stance="风险", label="卖点（结构失效已确认）",
+                   action="已破位：反弹不过失效位即空侧，目标看下沿−区间高",
+                   defense=round(lo, 4))
+    elif grade == "派发散件":
+        out.update(side="卖点未确认", stance="风险 > 机会", label="非买点·风险侧（卖点未确认）",
+                   action="不追多；收盘跌破 %.4g 且 2 根未收回再跟空" % lo, defense=round(hi, 4))
+    elif grade in ("确认吸筹", "初步吸筹"):
+        out.update(side="买点", stance="机会 > 风险",
+                   label="买点（吸筹侧%s）" % ("确认" if grade == "确认吸筹" else "初步"),
+                   action="放量站上 %.4g 且回踩不破再进；跌回上沿之下即失效" % hi,
+                   defense=round(lo, 4))
+    else:                                   # 观察
+        out.update(side="观望", stance="中性", label="非买卖点·观察区",
+                   action="区间 %.4g~%.4g 内不做，等一边被有效突破" % (lo, hi))
+    return out
+
+
 def _report(st, events, structures, flow, cfg, close, dates):
     """汇总最后一段结构；`events` 只返回该结构自己的事件，历史失效结构另列。"""
     history = [{"id": s["id"], "reason": s.get("invalid"), "phase": s.get("phase"),
@@ -567,6 +617,7 @@ def _report(st, events, structures, flow, cfg, close, dates):
         "warnings": st["warnings"],
         "why": "｜".join(why),
         "invalid_history": history,
+        "verdict": _verdict(grade, st["low"], st["high"], close[-1] if close else None),
         "cfg": cfg,
     }
 
@@ -575,6 +626,7 @@ def _empty(reason, cfg):
     return {"ok": False, "reason": reason, "phase": "无结构", "phase_cn": "无结构",
             "grade": "无结构", "score": 0, "range": None, "events": [], "anchor": None,
             "targets": None, "invalid": None, "flow_confirm": None, "warnings": [],
+            "verdict": _verdict("无结构", None, None, None),
             "why": reason, "cfg": cfg}
 
 

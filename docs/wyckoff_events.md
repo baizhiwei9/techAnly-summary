@@ -90,3 +90,32 @@ tag, nature = verdict_a(row, bars=bars)     # 追加 row["tag_wk"] / row["wk_tar
   `tests/test_wyckoff_events.py` 一起过一遍。
 - **不判资金、不判缠论、不预测**：本模块只做结构；资金确认与买卖点优先级仍归
   `flow_diag_lib` 与 chanlun 各层。
+
+## 8. 买卖点判定（`verdict`）
+
+`analyze()` 结果里带 `verdict`：把结构等级**纯规则**映射成「买点 / 卖点 / 观望」与「机会 / 风险」，
+并把触发价、防守位、双边量度目标一次给全。全部价位都由已锚定的区间推出，可复算。
+
+| grade | side | stance | 触发价 | 防守位 | 目标 |
+|---|---|---|---|---|---|
+| 确认吸筹 / 初步吸筹 | 买点 | 机会 > 风险 | `buy_trigger` = 上沿（放量站上 + 回踩不破） | 下沿 | 上沿 + 区间高 |
+| 派发散件 | 卖点未确认 | 风险 > 机会 | `sell_trigger` = 下沿（收盘破且 2 根未收回） | 上沿 | 下沿 − 区间高 |
+| 结构失效 | 卖点（已确认） | 风险 | 已破位 | 下沿 | 下沿 − 区间高 |
+| 观察 | 观望 | 中性 | — | — | — |
+| 无结构 | 无判定 | 无结构 | — | — | — |
+
+字段：
+
+```python
+v = analyze(bars)["verdict"]
+v["side"]          # 买点 / 卖点 / 卖点未确认 / 观望 / 无判定
+v["stance"]        # 机会 > 风险 / 风险 > 机会 / 中性 / 风险 / 无结构
+v["label"]         # 一句话结论，可直接进报告标题
+v["action"]        # 操作口径（含触发价）
+v["buy_trigger"], v["sell_trigger"], v["defense"]
+v["targets"]       # {"up","down","down_secondary"(0.618), "range_height"}
+v["dist_up"], v["dist_down"], v["pos_pct"], v["last"]
+```
+
+注意两点：① `down` / `down_secondary` 是**派发侧**量度，与 `targets`（吸筹侧，`analyze` 顶层字段）不是同一组；
+② 映射只依赖 `grade` 与已锚定区间，不含主观权重——要改口径只改 `_verdict()` 一处。

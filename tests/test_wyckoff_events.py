@@ -198,6 +198,56 @@ def test_normalize_and_combine():
     assert "区间" in W.summary_line(wk)
 
 
+
+# ── 买卖点映射（verdict）：结构等级 → 买点/卖点/观望 + 机会/风险 ──
+def test_verdict_buy_side():
+    r = W.analyze(build())
+    v = r["verdict"]
+    assert v["side"] == "买点", v
+    assert v["stance"] == "机会 > 风险"
+    assert v["buy_trigger"] == r["range"]["high"]
+    assert v["sell_trigger"] == r["range"]["low"]
+    assert v["defense"] == r["range"]["low"]
+    assert abs(v["targets"]["up"] - (r["range"]["high"] + r["range"]["height"])) < 0.02
+    assert abs(v["targets"]["down"] - (r["range"]["low"] - r["range"]["height"])) < 0.02
+
+
+def test_verdict_ut_is_risk_not_buy():
+    """UT 假突破成立且无 SOS → 卖点未确认、风险 > 机会，触发价取区间下沿。"""
+    anchors = [(0, 100), (60, 82), (66, 85), (72, 78), (82, 62), (90, 70), (96, 66),
+               (100, 69), (104, 67), (108, 69.8), (110, 69.2), (112, 68.5), (116, 69)]
+    bars = build(anchors=anchors, n=116,
+                 vol_ov={82: 5200, 96: 600},
+                 low_ov={82: 61.0},
+                 high_ov={90: 70.4, 108: 71.8})
+    r = W.analyze(bars)
+    assert r["grade"] == "派发散件", (r["grade"], types(r))
+    v = r["verdict"]
+    assert v["side"] == "卖点未确认", v
+    assert v["stance"] == "风险 > 机会"
+    assert v["sell_trigger"] == r["range"]["low"]
+    assert v["defense"] == r["range"]["high"]
+    assert v["dist_up"] is not None and v["dist_down"] is not None
+    assert 0 <= v["pos_pct"] <= 100
+
+
+def test_verdict_invalid_and_no_structure():
+    from wyckoff_events import _verdict
+    v = _verdict("结构失效", 5913.0, 6178.2, 6104.6)
+    assert v["side"] == "卖点" and v["stance"] == "风险"
+
+    up = [(0, 60), (40, 80), (60, 76), (80, 100), (100, 95), (128, 120)]
+    r = W.analyze(build(anchors=up))
+    assert r["verdict"]["side"] in ("观望", "无判定"), r["verdict"]
+
+
+def test_verdict_observation_zone():
+    from wyckoff_events import _verdict
+    v = _verdict("观察", 100.0, 110.0, 106.0)
+    assert v["side"] == "观望" and v["stance"] == "中性"
+    assert abs(v["pos_pct"] - 60.0) < 1e-6
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

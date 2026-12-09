@@ -26,6 +26,20 @@
 
 **不影响**：`verdict_a` 不传 `bars` 时逐字节等价；旧调用方 `flow_diag_report.py`、`fund_absorb_daily.py`、`fund_flow_daily.py` 零改动。
 
+### feat(wyckoff): 买卖点判定 `verdict`（结构等级 → 买点/卖点/观望 + 机会/风险）
+
+同一 PR 追加：把「派发散件 = 风险侧」这类判断从人肉映射变成代码字段，图和报告不再手工拼。
+
+| 文件 | 改动 |
+|---|---|
+| `strategies/wyckoff_events.py` | 新增 `_verdict(grade, lo, hi, last)`；`analyze()` 结果新增 `verdict` 字段（side/stance/label/action/buy_trigger/sell_trigger/defense/targets/dist_up/dist_down/pos_pct）。派发侧量度（`down` = 下沿−区间高、`down_secondary` = 下沿−0.618×区间高）随之一并给出 |
+| `tests/test_wyckoff_events.py` | 新增 4 个用例：吸筹侧→买点、UT 派发→卖点未确认、结构失效→卖点、观察区→观望；并校验触发价与双边目标由区间推出 |
+| `docs/wyckoff_events.md` | 新增第 8 节：映射表、字段说明、与顶层 `targets` 的区别 |
+
+**为什么**：结构等级（确认吸筹/派发散件/观察）不等于可直接执行的买卖点；使用者每次都要自己翻译一遍，容易口径漂移。映射进代码后，图/报告/推送三处同源。
+
+**不影响**：`grade` / `phase` / `events` / `targets` 等既有字段语义不变；`verdict` 为纯新增字段，旧调用方无需改动。
+
 ## 2026-12-02（后续·3）
 
 ### fix(topo): 缓存目录 env 归一化 + `_panel_dirs()` 按归一化路径去重
