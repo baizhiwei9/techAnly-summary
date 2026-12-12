@@ -1,6 +1,6 @@
 ---
 name: "tech-summary"
-description: "技术分析汇总：缠论分型版+均线版+SMC+VWAP六轨四层；买卖点优先级规则；盘中行业周线买点→个股(VWAP -1σ以上)"
+description: "技术分析汇总：缠论分型版+均线版+SMC+VWAP六轨四层；买卖点优先级规则；盘中行业周线买点→个股(VWAP -1σ以上)；测幅满足附加确认层选股"
 ---
 
 # 技术分析汇总（四层 + 买卖点优先级 + 盘中 Top10）
@@ -21,6 +21,30 @@ python3 misc/engine/tech_intraday_buypoint.py --top 10 --stock-per 2
 3. **每行业取 2 只**（`--stock-per 2`），行业不足 10 个就用全部
 
 > 只在点名时才用别的入口：`tech_buypoint.py --targets`（指定板块）、`wyckoff_buypoint_v2.py`（威科夫吸筹版）。
+
+## 🧭 增强选股入口：技术分析选股（行业→成分股 + 测幅辅助，独立脚本）
+
+大佬点名「按测幅满足选股 / 加测幅确认」时走这条，**不改上面默认盘中入口**：
+
+```bash
+cd <repo>
+# 任务标准用法：结果直接发飞书，md/json/图只写临时目录、发完即删（不存中间文件）
+python3 misc/engine/tech_industry_stock_mmt.py --feishu
+# 本地调试：不加 --feishu 才落 reports/（先 --limit 10 --no-chart 试跑）
+# 指定群：--feishu-chat oc_xxx（默认 env FEISHU_CHAT_STOCK，否则 AI股票消息）
+```
+
+硬规则（与 `measured_move/INTEGRATION_CONTRACT.md` 一致）：
+
+1. **测幅满足不是买入信号**：只做形态确认、T1 目标空间过滤、排序加分；不能把没有实际买点的股票/行业提升为可买。
+2. 实际买点并集 = **缠论（分型版/均线版）、小波、SMC、VWAP 任一**；优先级 **缠论 > 小波 > SMC > VWAP**，测幅排在 SMC 之后做附加确认。VWAP 仍是原有风控门槛（个股跌破 **VWAP −1σ** 直接淘汰）。
+3. 行业先筛并排除 **银行 / 保险 / 红利 / 高股息**；最终 **2~5 个行业**。缠论严格闸门不足 2 个时，才允许用技术买点并集补位。
+4. 每个入选行业 **至少 2 只**，合计 **最多 10 只**；每只必须有至少一个实际技术买点（小波买点默认要求 ≤30 根内，测幅形态默认突破 ≤60 根且现价到 T1 空间 ≥1% 才算“测幅通过”）。
+5. 输出逐条列出「被哪些算法满足」（行业表与个股表都有 `权重 / 买点命中 / 命中算法（含级别）` 列）：例如 `缠论·分型[周线一买+日线三买]；缠论·均线[日线笔级别向上延续]；小波[日线买点N根前]；SMC[日线OB]；VWAP[日线辅助+0.7σ]；测幅[日线✔W底]`，并保留缠论买点级别、各状态与现价→T1 剩余空间。`--feishu` 时这些内容只写临时目录并推送飞书卡片+10宫格，发完即删；本地调试（不加 `--feishu`）才落 `reports/industry_stock_mmt_YYYYMMDD.md`、`.json`、`reports/mmt_YYYYMMDD/`。
+6. 排序按权重降序：**周线缠论买点 10 / 日线三买 8 / 均线版 4 / 小波 2 / SMC 1 / VWAP 0.25（仅辅助）/ 测幅通过 +0.5（仅确认）**；命中买点算法越多、级别越高，权重越高、排名越前。同权再比优先级、缠论强弱、测幅与涨幅。
+7. **图表把命中的买点算法用不同颜色叠画在同一张图上**（`SIG_STYLE`）：周线缠论=琥珀▽、日线三买=天蓝▽、均线版=紫◇、小波=绿△、SMC=青色供给区、VWAP=灰○；同一点多算法共振时标记微错开；底部图例说明配色。面板标题标注 `全买点叠色` 与 `主买点`，测幅 T1 只画虚线作参考。
+
+> 测幅通过只影响排序和目标观察，**不会单独产生入选股票**。
 
 ## 📈 技术分析汇总·日线（五宽基）+ MF-DFA Δα 预警
 
@@ -113,6 +137,7 @@ python3 charts/chan_fractal.py --stack 沪深300,中证500,中证1000,创业板�
 | `misc/engine/tech_summary.py` | **单标的**四层分析（日线+小时线）+ 两张图 + 飞书卡片 |
 | `misc/engine/tech_buypoint.py` | **买点分析**：指数/行业/概念/个股，先判板块有无买点再下钻个股 |
 | `misc/engine/tech_intraday_buypoint.py` | **盘中行业买点 Top10 + 个股下钻**（东财实时板块，个股须站在 VWAP −1σ 以上） |
+| `misc/engine/tech_industry_stock_mmt.py` | **技术分析选股（行业→成分股 + 测幅辅助）**（独立入口；缠论/小波/SMC/VWAP 并集选股，测幅只做确认/过滤/排序；图表按主买点算法绘制） |
 | `misc/engine/buypoint_chart.py` | 买点图（日线 / 60m / 均线版三面板）+ `draw_stock_grid()` 多标的网格图 |
 | `misc/engine/wyckoff_buypoint_v2.py` | **盘中吸筹买点分析 v2**：威科夫吸筹 → 四层过滤 → Top10 行业 → Top20 个股 → 多子图 |
 | `charts/chan_fractal.py` | **MF-DFA Δα 日线堆叠**（`--stack`）五宽基一轮；副图右轴 Δα + P90 阈值线，`--alert-email` 出警报邮件（带图） |
@@ -368,6 +393,7 @@ out.sort(key=lambda x: (not x["accept"], x["pri"], x.get("age", 0)))
 | 多个行业合并，有买点的个股 Top20 | `python3 misc/engine/tech_buypoint.py --targets 传媒,影视院线 --top 20 --grid` |
 | 顺便出网格图 | 上面加 `--grid`（`--per-page` 控制每页几只） |
 | 盘中扫行业买点 Top10 | `python3 misc/engine/tech_intraday_buypoint.py --top 10` |
+| 技术分析选股（2~5行业/≤10股/出表图，按主买点画图） | `python3 misc/engine/tech_industry_stock_mmt.py --top 5 --stock-total 10` |
 | 只看行业不扫个股 | `python3 misc/engine/tech_intraday_buypoint.py --no-stock` |
 | 威科夫吸筹买点 | `python3 misc/engine/wyckoff_buypoint_v2.py --chart --push` |
 | 板块买点 Top20 | `python3 misc/engine/sector_buypoint_top20.py` |

@@ -9,13 +9,14 @@
 
 把四套独立的技术分析口径**统一到一张报告 + 两张图里**，避免「看缠论说买、看 VWAP 说卖」的自相矛盾。
 
-核心入口四个：
+核心入口五个：
 
 | 脚本 | 作用 |
 |---|---|
 | `misc/engine/tech_summary.py` | 单标的四层完整分析（缠论分型版 + 缠论均线版 + SMC + VWAP 六轨） |
 | `misc/engine/tech_buypoint.py` | 买点分析（行业/指数/概念先过闸，再下钻成分股；个股直连四层分析） |
 | `misc/engine/tech_intraday_buypoint.py` | **盘中行业买点 Top10 + 个股下钻**（东财实时板块，个股须站在 VWAP −1σ 以上） |
+| `misc/engine/tech_industry_stock_mmt.py` | **技术分析选股（行业→成分股 + 测幅辅助）**（独立入口；缠论/小波/SMC/VWAP 并集选股，测幅只做确认/过滤/排序，不产生买点；图表按主买点算法绘制） |
 | `chanlun/ma/chan_ma_chart.py` | **缠论·均线版单标的出图**（只画均线版一层，图大结构清楚） |
 
 两个命令行入口，**两套默认**（装好后 `pip install -e .` 即生效）：
@@ -336,6 +337,22 @@ python3 misc/engine/tech_intraday_buypoint.py --no-stock         # 只看行业�
 python3 misc/engine/tech_intraday_buypoint.py --stock-per 2 --stock-cap 30
 python3 misc/engine/tech_intraday_buypoint.py --limit 20 --dry    # 调试：只扫前 20 个
 
+# ⑤-b 技术分析选股（行业→成分股 + 测幅辅助；独立脚本，不改上面默认行为）
+#     实际买点并集：缠论（分型/均线）> 小波 > SMC > VWAP；
+#     测幅满足只做形态确认 / T1 空间过滤 / 排序加分，**不是买入信号**。
+#     行业先筛并排除 银行/保险/红利/高股息；2~5 个行业、每行业≥2只、合计≤10只。
+#     表格逐条列出 权重 / 买点命中 / 命中算法（含级别）：周线一/二/三买、日线三买、
+#     均线版(日线)、小波、SMC、VWAP、测幅；权重 周线缠论10 / 日线三买8 / 均线4 /
+#     小波2 / SMC1 / VWAP0.25(辅助) / 测幅+0.5(确认)，命中越多、级别越高排名越前。
+#     图表把命中的买点算法用不同颜色叠画在同一张图上（周线/日线三买/均线版/小波/SMC/VWAP）方便对比共振；测幅T1仅虚线参考。
+python3 misc/engine/tech_industry_stock_mmt.py --feishu             # 任务标准用法：结果发飞书
+python3 misc/engine/tech_industry_stock_mmt.py                      # 本地调试：全量 90 行业，落 reports/
+python3 misc/engine/tech_industry_stock_mmt.py --top 5 --stock-total 10 --stock-cap 16
+python3 misc/engine/tech_industry_stock_mmt.py --limit 10 --no-chart  # 调试：只扫前 10 个板块
+# --feishu：md/json/单图/10宫格只写临时目录，推送卡片+10宫格后立即删除，**不落 reports/**。
+#   默认群：env FEISHU_CHAT_STOCK，否则 AI股票消息；可用 --feishu-chat oc_xxx 覆盖。
+# 不加 --feishu 时才落 reports/：industry_stock_mmt_YYYYMMDD.md / .json、reports/mmt_YYYYMMDD/。
+
 # ⑥ 缠论·均线版**单标的出图**（只画均线版一层，图大、结构清楚）
 python3 chanlun/ma/chan_ma_chart.py --target 中证500              # 指数
 python3 chanlun/ma/chan_ma_chart.py --target 600519 --n 300       # 个股，看最近 300 根
@@ -575,6 +592,7 @@ misc/                       ⑤ 其余全部（杂项）
     tech_summary.py         四层分析主脚本（报告 + 双图 + 推送）
     tech_buypoint.py        买点分析（指数/行业/概念/个股）
     tech_intraday_buypoint.py  盘中行业买点 Top10 + 个股下钻
+    tech_industry_stock_mmt.py  技术分析选股（行业→成分股 + 测幅辅助，独立入口）
     buypoint_chart.py       买点分析三联图
     wyckoff_buypoint_v2.py  威科夫吸筹买点
     sector_buypoint_top20.py   板块买点 Top20
