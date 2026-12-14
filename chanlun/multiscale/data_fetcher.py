@@ -11,8 +11,17 @@ import time
 import akshare as ak
 
 
+def _to_float(value, default=0.0):
+    """把 K 线里的数值字段转 float；缺失/非数值（持仓量偶尔为空）兜底为 default。"""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return default
+    return default if v != v else v  # NaN
+
+
 def get_futures_15min_akshare(symbol):
-    """AKShare获取期货15分钟K线数据"""
+    """AKShare获取期货15分钟K线数据（含持仓量 open_interest）。"""
     df = ak.futures_zh_minute_sina(symbol=symbol, period="15")
     result = []
     for _, row in df.iterrows():
@@ -23,6 +32,8 @@ def get_futures_15min_akshare(symbol):
             "low": float(row["low"]),
             "close": float(row["close"]),
             "volume": int(row["volume"]),
+            # akshare 的 hold 列即持仓量；旧调用方没有这个字段，新增保留
+            "open_interest": _to_float(row.get("hold", 0.0)),
         })
     return result
 
@@ -60,7 +71,9 @@ def get_futures_15min_sina(symbol):
             "high": float(item["h"]),
             "low": float(item["l"]),
             "close": float(item["c"]),
-            "volume": int(item["v"])
+            "volume": int(item["v"]),
+            # 新浪备选接口的 p 字段即持仓量
+            "open_interest": _to_float(item.get("p", 0.0)),
         })
     return result
 
