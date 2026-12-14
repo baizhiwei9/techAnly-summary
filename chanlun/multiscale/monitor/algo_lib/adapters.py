@@ -338,11 +338,13 @@ def tsdiff(bars, ctx):
 
 # ---------------------------------------------------------------- XGBoost
 def xgboost_futures(bars, ctx):
-    """只对 /root/Desktop/xgboost_models 里有模型的品种生效（目前有色 4 个）。"""
+    """加载晨间重训产出的品种模型；特征与训练脚本共用 xgb_features。"""
     import os
     import pickle
 
     from pathlib import Path
+
+    from .xgb_features import build_features
 
     model_dir = Path(os.environ.get("XGB_MODEL_DIR", "/root/Desktop/xgboost_models"))
     model_path = model_dir / f"{ctx['symbol']}_model.pkl"
@@ -354,14 +356,16 @@ def xgboost_futures(bars, ctx):
     with open(model_path, "rb") as f:
         model = pickle.load(f)
 
-    df = pd.DataFrame(bars)
-    feature_cols = ["open", "high", "low", "close", "volume"]
-    seq_len = 40
-    seq = df[feature_cols].iloc[-seq_len:]
-    feat = np.concatenate([
-        seq.mean().values, seq.std().values, seq.iloc[-1].values, [seq_len]
-    ]).reshape(1, -1)
+    try:
+        feat = build_features(bars)
+    except ValueError:
+        return []
+    n_features = getattr(model, "n_features_in_", None)
+    if n_features is not None and int(n_features) != feat.shape[1]:
+        # 旧版 16 维模型与当前多维特征不兼容：等晨间重训替换，不拿错位特征乱出信号
+        return []
     proba = float(model.predict_proba(feat)[0, 1])
+    df = pd.DataFrame(bars)
 
     closes = pd.to_numeric(df["close"], errors="coerce").values
     ma40 = pd.Series(closes).ewm(span=40, adjust=False).mean().iloc[-1]
