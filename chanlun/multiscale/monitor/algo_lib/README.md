@@ -24,7 +24,7 @@
 | 小波 | `wavelet/aklib_bridge.py` → `aklib.wavelet` | 周线窗口 30 → 6（15m 只有约 10 周）；**缩放口径，尚未重新回测** |
 | AC-VMD | `wavelet/aklib_bridge.py` → `aklib.wavelet` | 只保留可交易方向：多=good+上行；空=good+下行，滤掉 regime=bad 的“假空” |
 | 缠论分型 | `chanlun/multiscale/Strategy/chanlun_fractal_Strategy.py` | `use_gates=False` 才能出 15m 信号；只认最近 16 根 |
-| 缠论均线 | `chanlun/multiscale/monitor/strategy_chanlun.py` | 直接喂 15m |
+| 缠论均线 | `chanlun/multiscale/monitor/strategy_chanlun.py` | 按时间顺序逐根回放 15m，保留跨 K 线状态后取最后一根 |
 | 三重滤网 | `chanlun/multiscale/monitor/strategy_triple_screen.py` | 由 5m 改为 15m，等价于取消 5m 变体 |
 | 顾比 | `chanlun/multiscale/monitor/strategy_gubi.py` | 直接喂 15m |
 | tsdiff | `chanlun/multiscale/monitor/strategy_tsdiff.py` | 直接喂 15m；`卖出` 记为偏空 |

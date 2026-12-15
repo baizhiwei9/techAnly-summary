@@ -236,6 +236,21 @@ def chanlun_fractal(bars, ctx):
 
 
 # ---------------------------------------------------------------- 缠论均线
+def _chanlun_ma_latest(bars, strategy_cls):
+    """从第 100 根起逐根回放，重建跨 K 线状态后取最后一根的结果。
+
+    ChanlunStrategy 的绿级死亡计数、回踩成功确认都是跨 K 线的有状态逻辑；
+    每次新建实例只喂最后一根快照，会把 dead_count 永远压在 1、bars_since 永远
+    算成 0，导致绿级死亡卖出和二买/三买分支不可达。这里按时间顺序回放，
+    结果等价于持续运行的监控进程在最后一根 K 线上调用 analyze。
+    """
+    strategy = strategy_cls()
+    result = {}
+    for end in range(100, len(bars) + 1):
+        result = strategy.analyze(bars[:end]) or {}
+    return result
+
+
 def chanlun_ma(bars, ctx):
     ChanlunStrategy = _import_first(
         "chanlun.multiscale.monitor.strategy_chanlun", "strategy_chanlun"
@@ -243,7 +258,7 @@ def chanlun_ma(bars, ctx):
 
     if len(bars) < 100:
         return []
-    r = ChanlunStrategy().analyze(bars) or {}
+    r = _chanlun_ma_latest(bars, ChanlunStrategy)
     sig = r.get("signal")
     if sig == "买入":
         direction = "多"

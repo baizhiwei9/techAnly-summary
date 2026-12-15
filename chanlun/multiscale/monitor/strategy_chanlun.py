@@ -92,14 +92,18 @@ class ChanlunStrategy:
             self.green_status = "INCUBATION"
 
     def check_standing_above(self, ma, bars, t, n=2):
-        """检查是否站稳均线上方n根"""
-        if t < n or len(ma) < n:
+        """检查是否站稳均线上方n根
+
+        ma 是短于 bars 的 EMA 尾部序列（长度 = len(bars) - period + 1），
+        不能用完整 K 线下标 t 去和 len(ma) 比较，否则 t 恒大于 len(ma)，
+        二买/三买依赖的站稳条件永远返回 False。
+        """
+        if n <= 0:
+            return True
+        if t < n - 1 or len(ma) < n or len(bars) < t + 1:
             return False
         for i in range(n):
-            idx = t - i
-            if idx >= len(bars) or idx >= len(ma):
-                return False
-            if bars[idx]["close"] < ma[-(i+1)]:
+            if bars[t - i]["close"] < ma[-(i+1)]:
                 return False
         return True
 
