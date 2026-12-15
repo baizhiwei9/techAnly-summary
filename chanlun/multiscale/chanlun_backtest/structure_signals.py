@@ -58,31 +58,36 @@ def detect_structure_signals(df) -> List[Tuple[int, str, float, float]]:
                     signals.append((e2.kline_idx, 'S1', e2.price, e0.price))
                     seen.add(e2.kline_idx)
     
-    # === B2/S2 回调确认 ===
-    for i, bot in enumerate(bi_ends):
-        if bot.kind != 'bot' or bot.kline_idx in seen:
+    # === B2/S2 回调确认（锚定一买/一卖）===
+    # 口径对齐 structure_signals_v2 / chan_read：
+    #   B2 = 一买后的第一个不破一买低点的回踩低点
+    #   S2 = 一卖后的第一个不破一卖高点的反抽高点
+    # 旧实现是「任意更高低点 = 二买 / 任意更低高点 = 二卖」：
+    #   1) 没有一买/一卖锚点，强趋势里的普通回撤也会被当成二卖/二买；
+    #   2) 循环会跨过中间的新高/新低继续找更晚端点，止损参考的是很早以前
+    #      的旧顶/旧底（例如 2026-12-15 塑料 15m 报 S2 止损 8677，实际
+    #      一卖高点是 8887）。这里改为只从已确认的 B1/S1 出发，
+    #      止损取对应一买低点/一卖高点。
+    for idx, kind, stop_loss, _lvl in list(signals):
+        if kind not in ('B1', 'S1'):
             continue
-        found_top = False
-        for j in range(i+1, len(bi_ends)):
+        want = 'bot' if kind == 'B1' else 'top'
+        pos = next((k for k, e in enumerate(bi_ends)
+                    if e.kline_idx == idx and e.kind == want), None)
+        if pos is None:
+            continue
+        for j in range(pos + 1, len(bi_ends)):
             e = bi_ends[j]
-            if e.kind == 'top':
-                found_top = True
-            elif e.kind == 'bot' and found_top and e.price > bot.price:
+            if e.kind != want:
+                continue
+            if kind == 'B1' and e.price > stop_loss:
                 if e.kline_idx not in seen:
-                    signals.append((e.kline_idx, 'B2', bot.price, bot.price))
+                    signals.append((e.kline_idx, 'B2', stop_loss, stop_loss))
                     seen.add(e.kline_idx)
                 break
-    for i, top in enumerate(bi_ends):
-        if top.kind != 'top' or top.kline_idx in seen:
-            continue
-        found_bot = False
-        for j in range(i+1, len(bi_ends)):
-            e = bi_ends[j]
-            if e.kind == 'bot':
-                found_bot = True
-            elif e.kind == 'top' and found_bot and e.price < top.price:
+            if kind == 'S1' and e.price < stop_loss:
                 if e.kline_idx not in seen:
-                    signals.append((e.kline_idx, 'S2', top.price, top.price))
+                    signals.append((e.kline_idx, 'S2', stop_loss, stop_loss))
                     seen.add(e.kline_idx)
                 break
     
