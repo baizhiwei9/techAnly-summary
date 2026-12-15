@@ -6,6 +6,20 @@
 > 历史条目**一条不丢**：techAnly 原有 30 条 + 从备份补回 3 条 = 共 **33 条**。
 > 仅当「时间 + 正文完全相同」且两边各存一份时才算重复（那是同一条记录）。
 
+## 2026-12-15
+
+### fix(monitor): 缠论均线站稳判定下标错位 + algo_lib 适配器跨 K 线状态回放
+
+| 文件 | 改动 |
+|---|---|
+| `chanlun/multiscale/monitor/strategy_chanlun.py` | `check_standing_above` 改为只校验 `i < len(ma)`，不再拿完整 K 线下标 `t` 去比更短的 EMA 长度；原先 t 恒大于 `len(ma)`，站稳 MA20 永远 False |
+| `chanlun/multiscale/monitor/algo_lib/adapters.py` | 新增 `_chanlun_ma_latest()`：从第 100 根起逐根回放 `analyze()` 后再取最后一根结果，保留绿级死亡计数、回踩成功确认等跨 K 线状态 |
+| `tests/test_strategy_chanlun_buy.py` | 新增：站稳判定尾部对齐、逐根回放二买可达、适配器可出「多/二买」、适配器命中状态化「绿级死亡+均线空头」 |
+
+**为什么**：① EMA 尾部长度比 bars 少 period-1，原 `idx >= len(ma)` 在满足 `len(bars)>=100` 时恒成立，二买/三买均依赖的站稳条件永远失败；② 适配器每轮新建 `ChanlunStrategy()`，绿级死亡计数最多为 1、回踩成功 `bars_since` 恒为 0，实盘只能出无状态卖点「跌破MA40+MA40拐头」，状态分支全不可达。
+
+**不影响**：卖出条件 2/3 与显式持仓语义不变；`analysis` 新增的是适配器侧回放，不改策略原始信号口径。
+
 ## 2026-12-10
 
 ### feat(wyckoff): 威科夫吸筹事件链判断（A–E 阶段）并挂进 `verdict_a`
