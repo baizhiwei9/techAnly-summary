@@ -351,6 +351,27 @@ def tsdiff(bars, ctx):
                   extra={"point": sig, "signal_type": signal_type})]
 
 
+# ---------------------------------------------------------------- 量价（15m）
+def volume_price(bars, ctx):
+    """15m 量价信号：VWAP / 近似 Volume Profile / OBV 背离。
+
+    每方向只保留最高优先级的一条（S4 回踩 VAL/反抽 VAH > S3 VWAP > S2 OBV 背离），
+    买卖点名称固定，避免同一结构在后续 K 线上漂移成新机会。
+    """
+    from .volume_price import latest_signals
+
+    if len(bars) < 80:
+        return []
+    sigs = latest_signals(bars)
+    if not sigs:
+        return []
+    return [
+        _make(ctx, "量价", s["direction"], s["reason"],
+              age_bars=0, extra=s.get("extra") or {})
+        for s in sigs
+    ]
+
+
 # ---------------------------------------------------------------- XGBoost
 def xgboost_futures(bars, ctx):
     """加载晨间重训产出的品种模型；特征与训练脚本共用 xgb_features。"""
@@ -409,6 +430,7 @@ ALGORITHMS: dict[str, callable] = {
     "三重滤网": triple_filter,
     "顾比": gubi,
     "tsdiff": tsdiff,
+    "量价": volume_price,
     "XGBoost": xgboost_futures,
 }
 
