@@ -10,13 +10,13 @@
 |---|---|
 | `universe.py` | 有色 / 黑色 / 农产品 / 化工 / 能源 共 34 个主连合约 |
 | `types.py` | 统一信号 `AlgoSignal`：品种、板块、周期、多空、算法、依据 |
-| `adapters.py` | 9 个算法适配器 + 注册表 |
+| `adapters.py` | 10 个算法适配器 + 注册表 |
 | `runner.py` | 取数（线程池）+ 多进程过滤（进程池，整轮超时） |
 | `card.py` | 飞书交互卡片 JSON + Markdown 表（产品/算法/多空/级别/买卖点/依据） |
 | `demo.py` | 本地演示 CLI，默认只打印/落盘，不发飞书 |
 | `rpc.py` | 换行 JSON 的 TCP RPC（默认 127.0.0.1:8817） |
 
-## 算法（9 个）
+## 算法（10 个）
 
 | 名称 | 来源 | 15m 适配说明 |
 |---|---|---|
@@ -28,6 +28,7 @@
 | 三重滤网 | `chanlun/multiscale/monitor/strategy_triple_screen.py` | 由 5m 改为 15m，等价于取消 5m 变体 |
 | 顾比 | `chanlun/multiscale/monitor/strategy_gubi.py` | 直接喂 15m |
 | tsdiff | `chanlun/multiscale/monitor/strategy_tsdiff.py` | 直接喂 15m；`卖出` 记为偏空 |
+| 量价 | `chanlun/multiscale/monitor/algo_lib/volume_price.py` | 15m 的 VWAP / 60 根近似 Volume Profile / 24 根 OBV 背离；每方向取最高级（S4>A 级 > S3>B 级 > S2>C 级） |
 | XGBoost | `XGB_MODEL_DIR`（默认 `/root/Desktop/xgboost_models`） | 仅对已有模型的品种生效 |
 
 > 威科夫 15m 闸门：适配器发现标的为期货（内置板块或主连代码）且周期为 15m 时
