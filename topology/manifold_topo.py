@@ -343,7 +343,38 @@ def corr_manifold_inputs(close: pd.DataFrame, k: int = 5):
     pos = dmat[dmat > 0]
     thresh = float(np.percentile(pos, 35)) if pos.size else 0.0
     b0, b1 = betti_numbers(dmat, thresh)
-    return dict(corr=corr, dmat=dmat, thresh=thresh, b0=b0, b1=b1)
+    out = dict(corr=corr, dmat=dmat, thresh=thresh, b0=b0, b1=b1)
+    out.update(h2_numbers(dmat, thresh))
+    return out
+
+
+_H2_DEFAULTS = {
+    "beta2_at_threshold": 0,
+    "h2_count": 0,
+    "h2_finite_count": 0,
+    "beta2_long": 0,
+    "h2_max_lifetime": 0.0,
+    "long_cavities": [],
+    "top_cavities": [],
+}
+
+
+def h2_numbers(dmat: np.ndarray, thresh: float):
+    """H2 二维空腔（复用 charts.networks.tda.persistent_homology，与 H1 同阈值口径）。"""
+    try:
+        from charts.networks.tda import persistent_homology
+        res = persistent_homology(dmat, maxdim=2, threshold=thresh)
+        return {
+            "beta2_at_threshold": int(res.get("beta2_at_threshold", 0)),
+            "h2_count": int(res.get("h2_count", 0)),
+            "h2_finite_count": int(res.get("h2_finite_count", 0)),
+            "beta2_long": int(res.get("beta2_long", 0)),
+            "h2_max_lifetime": float(res.get("h2_max_lifetime", 0.0) or 0.0),
+            "long_cavities": res.get("long_cavities", []),
+            "top_cavities": res.get("top_cavities", []),
+        }
+    except Exception:
+        return dict(_H2_DEFAULTS)
 
 
 def avg_curvature(corr: np.ndarray, k: int = 5):
@@ -737,8 +768,11 @@ def plot(emb, mom5, curv, deg, corr, close, codes, names, index_code, index_name
     # Betti 口径与打分器保持同一套：33 分位阈值（hermer2 模式下直接复用打分器的值）
     if mkt.get("mode") == "hermer2" and np.isfinite(mkt.get("b0", np.nan)):
         b0, b1 = int(mkt["b0"]), int(mkt.get("b1", 0) if np.isfinite(mkt.get("b1", np.nan)) else 0)
+        h2 = {k: mkt.get(k, _H2_DEFAULTS[k]) for k in _H2_DEFAULTS}
     else:
-        b0, b1 = betti_numbers(dmat, float(np.percentile(dmat[dmat > 0], 35)))
+        _th_plot = float(np.percentile(dmat[dmat > 0], 35))
+        b0, b1 = betti_numbers(dmat, _th_plot)
+        h2 = h2_numbers(dmat, _th_plot)
     shape_txt = "散点（高度分化）" if b1 == 0 else "含环（存在独立阵营）"
     if b0 < 0:
         shape_txt, b0, b1 = "散点", 0, 0
@@ -807,7 +841,9 @@ def plot(emb, mom5, curv, deg, corr, close, codes, names, index_code, index_name
               handletextpad=0.35, borderaxespad=0.6)
 
     ax.text(0.5, -0.088,
-            "整体形态：%s ｜ 连通簇 %d 个 ｜ 闭环 %d 个" % (shape_txt, b0, b1),
+            "整体形态：%s ｜ 连通簇 %d 个 ｜ 闭环 %d 个 ｜ β2空腔 %d 个（H2=%d，最长寿命 %.3f）"
+            % (shape_txt, b0, b1, int(h2.get("beta2_at_threshold", 0)),
+               int(h2.get("h2_count", 0)), float(h2.get("h2_max_lifetime", 0.0))),
             transform=ax.transAxes, ha="center", fontsize=12.5, color=MUTED)
 
     # ═══════════ 右：关联网络 × 里奇曲率 ═══════════
@@ -902,7 +938,7 @@ def plot(emb, mom5, curv, deg, corr, close, codes, names, index_code, index_name
     if mode == "hermer2":
         # 结构分的边界声明（老板 2026-11-14：结构分不含方向，必须写在图上）
         fig.text(0.045, 0.934,
-                 "结构分只看连通簇 / 闭环 / 曲率 / 簇数趋势，不含任何价格与动量信息，不能用来判方向",
+                 "结构分只看连通簇 / 闭环 / 曲率 / 簇数趋势（H2空腔仅展示、未计分），不含任何价格与动量信息，不能用来判方向",
                  fontsize=11.8, color="#8a5a00")
         _vprefix = "结构研判（不含方向）"
     else:
@@ -916,9 +952,10 @@ def plot(emb, mom5, curv, deg, corr, close, codes, names, index_code, index_name
         fig.text(0.045, 0.884, bits, fontsize=11.2, color=MUTED)
     _detail = ""
     if mode == "hermer2":
-        _detail = "连通簇 %s 个 · 闭环 %s 个 · 平均脆弱度 %.2f · 簇数趋势 %s→%s（%s）" % (
+        _detail = "连通簇 %s 个 · 闭环 %s 个 · β2空腔 %d 个（H2=%d）· 平均脆弱度 %.2f · 簇数趋势 %s→%s（%s）" % (
             ("—" if not np.isfinite(mkt.get("b0", np.nan)) else int(mkt["b0"])),
             ("—" if not np.isfinite(mkt.get("b1", np.nan)) else int(mkt["b1"])),
+            int(h2.get("beta2_at_threshold", 0)), int(h2.get("h2_count", 0)),
             (mkt.get("curv") if np.isfinite(mkt.get("curv", np.nan)) else float("nan")),
             ("—" if not np.isfinite(mkt.get("b0_prev", np.nan)) else int(mkt["b0_prev"])),
             ("—" if not np.isfinite(mkt.get("b0_now", np.nan)) else int(mkt["b0_now"])),
@@ -1086,6 +1123,10 @@ def plot(emb, mom5, curv, deg, corr, close, codes, names, index_code, index_name
     fig.savefig(out_path, facecolor="white", bbox_inches="tight")
     plt.close(fig)
     return dict(score=score, verdict=verdict, b0=b0, b1=b1, items=mkt.get("items"),
+                beta2_at_threshold=int(h2.get("beta2_at_threshold", 0)),
+                h2_count=int(h2.get("h2_count", 0)),
+                h2_max_lifetime=float(h2.get("h2_max_lifetime", 0.0)),
+                beta2_long=int(h2.get("beta2_long", 0)),
                 throat=[(names.get(codes[i], codes[i]), round(float(curv[i]), 2)) for i in throat])
 
 
@@ -1568,6 +1609,7 @@ def main():
             print("[manifold] 警告：Betti_0 前后段趋势算不出，退化为 0（图上标注「不可算」）")
         curv_mean = float(np.mean(curv))
         mkt = hermer2_score(b0, b1, curv_mean, b0p, b0n)
+        mkt.update({k: mf.get(k, _H2_DEFAULTS[k]) for k in _H2_DEFAULTS})
         print("[manifold] 口径：hermer2（源码不可得，按他公布分项反推）")
         print("[manifold] 结构分（不含方向）%+.2f → %s  | Betti_0=%s Betti_1=%s 平均曲率=%.3f 趋势 %s→%s(%s)"
               % (mkt["score"], mkt["verdict"], b0, b1, curv_mean,
@@ -1583,6 +1625,17 @@ def main():
         mkt = market_score(close, idx_close, corr)
         print("[manifold] 口径：多维加权")
         print("[manifold] 多维打分 %+.2f → %s" % (mkt["score"], mkt["verdict"]))
+
+    if "h2_count" not in mkt:
+        _d0 = np.sqrt(np.maximum(0.0, 2.0 * (1.0 - corr)))
+        np.fill_diagonal(_d0, 0.0)
+        _pos0 = _d0[_d0 > 0]
+        _th0 = float(np.percentile(_pos0, 35)) if _pos0.size else 0.0
+        mkt.update(h2_numbers(_d0, _th0))
+    print("[manifold] H2 二维空腔：β2@阈值=%d H2空腔=%d（有限=%d）长空腔=%d 最长寿命=%.4f（仅展示，未参与结构打分）"
+          % (int(mkt.get("beta2_at_threshold", 0)), int(mkt.get("h2_count", 0)),
+             int(mkt.get("h2_finite_count", 0)), int(mkt.get("beta2_long", 0)),
+             float(mkt.get("h2_max_lifetime", 0.0))))
 
     # ── 趋势层（含方向）：与结构分物理隔离，单独一行 ──
     trend = trend_layer(close, index_code=index_code)

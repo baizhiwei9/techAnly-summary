@@ -465,6 +465,25 @@ def main():
                '震荡偏强' if vul < 50 else '震荡偏弱' if vul < 70 else '弱势下跌')
     pos = max(15, 100-int(vul))
 
+    # H2 二维空腔（复用 charts.networks.tda.persistent_homology，仅补充输出，不改原脆弱性/仓位）
+    h2_info = None
+    try:
+        from charts.networks.tda import persistent_homology
+        D_corr = np.sqrt(np.clip(2.0 * (1.0 - C), 0.0, None))
+        np.fill_diagonal(D_corr, 0.0)
+        iu = np.triu_indices(n, 1)
+        pos_d = D_corr[iu]
+        pos_d = pos_d[pos_d > 0]
+        th_h2 = float(np.percentile(pos_d, 35)) if pos_d.size else float(np.median(D_corr[iu]))
+        h2_info = persistent_homology(D_corr, maxdim=2, threshold=th_h2)
+        print(f"TDA H2: beta2@threshold={h2_info.get('beta2_at_threshold', 0)} "
+              f"h2_count={h2_info.get('h2_count', 0)} "
+              f"h2_finite={h2_info.get('h2_finite_count', 0)} "
+              f"beta2_long={h2_info.get('beta2_long', 0)} "
+              f"h2_max_lifetime={h2_info.get('h2_max_lifetime', 0.0):.4f}", flush=True)
+    except Exception as e:
+        print(f"[H2 计算失败] {str(e)[:80]}", flush=True)
+
     print(f"\n=== SPD-Top{TOP_N} 因子: {top_names}", flush=True)
     print(f"整体结构漂移 D(Log-Euclidean) = {total_drift:.4f}", flush=True)
     for nm in top_names:
@@ -489,6 +508,8 @@ def main():
     L.append("")
     L.append(f"**【拓扑指标 · TDA 顶层】**")
     L.append(f"β₀={b0}（连通成分，越多=市场越分裂）　β₁(熵)={H:.4f}（因子分散度，越大越分散）　有效维={effD:.2f}（有效独立方向，越大越多元）　曲率={curv:.4f}（1-归一化熵，越大越集中/同涨同跌）")
+    if h2_info:
+        L.append(f"β₂(H2@阈值)={h2_info.get('beta2_at_threshold', 0)}　H2空腔数={h2_info.get('h2_count', 0)}（有限={h2_info.get('h2_finite_count', 0)}）　H2长空腔={h2_info.get('beta2_long', 0)}　H2最长寿命={h2_info.get('h2_max_lifetime', 0.0):.4f}")
     L.append("▸ 拓扑指标用于【判断市场状态】→ 间接影响仓位；目前状态偏弱，故总体偏防御")
     L.append("")
     L.append(f"**【SPD 黎曼流形 · 测地漂移选因子（只买 Top{TOP_N}）】**")
