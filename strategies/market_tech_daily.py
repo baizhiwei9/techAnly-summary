@@ -1294,7 +1294,7 @@ def push_combined(txt, title, charts, d):
                            "> **缠论归缠论、拓扑归拓扑**：缠论图看笔/中枢/买卖点；"
                            "拓扑图先看顶上四象限（聚合度×动量）定机会/风险，"
                            "再逐行看阵营块图、聚合度刻度尺、联动网络（里奇曲率）、阵营内/间相关走势、"
-                           "Betti 分组、里奇流（滚动平均曲率：↑聚合 / ↓撕裂）\n"
+                           "Betti 分组（β0/β1/β2 H2空腔）、里奇流（滚动平均曲率：↑聚合 / ↓撕裂）\n"
                            "> 拓扑图时间窗口默认 60 个交易日（可用 --days 20/40/60/120 切换）\n"
                            "> 纯脚本生成 · 0 token"})
 
@@ -1525,7 +1525,7 @@ def main():
                         _err = [x for x in (_r.stderr or "").splitlines() if x.strip()]
                         print("[topo5] 出图失败 rc=%s %s" % (_r.returncode, (_err[-1] if _err else "")[:200]), flush=True)
             if os.path.exists(_tp):
-                charts.append(("五大宽基 · 拓扑结构总览（四象限＋阵营块图/刻度尺/联动网络（里奇曲率）/相关走势/Betti分组/里奇流）",
+                charts.append(("五大宽基 · 拓扑结构总览（四象限＋阵营块图/刻度尺/联动网络（里奇曲率）/相关走势/Betti分组含β2 H2空腔/里奇流）",
                                _tp, "topo"))
                 print("[chart] five-topo", _tp)
             else:

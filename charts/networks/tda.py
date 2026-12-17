@@ -26,14 +26,16 @@ def _check_distance(D) -> np.ndarray:
 def persistent_homology(
     distance,
     *,
-    maxdim: int = 1,
+    maxdim: int = 2,
     threshold: Optional[float] = None,
 ) -> dict:
-    """对距离矩阵跑 Vietoris–Rips 持久同调，返回 H0/H1 摘要。
+    """对距离矩阵跑 Vietoris–Rips 持久同调，返回 H0/H1/H2 摘要。
 
-    ``threshold`` 默认取非对角距离中位数，用于给出该尺度下的 β0/β1；
-    ``beta1_long`` 沿用 :func:`topology.topolib.run_topo` 的口径：
-    H1 生存期超过非对角距离 P75 的环视为「长寿命结构环」。
+    ``threshold`` 默认取非对角距离中位数，用于给出该尺度下的 β0/β1/β2；
+    ``beta1_long`` / ``beta2_long`` 沿用同一口径：
+    生存期超过非对角距离 P75 的环 / 二维空腔视为「长寿命结构」。
+    ``maxdim>=2`` 时解析 ripser 的 H2 图并输出 ``h2_*`` / ``beta2_long`` /
+    ``top_cavities`` / ``long_cavities``；``maxdim=1`` 时上述字段为空/0。
     """
     try:
         from ripser import ripser
@@ -70,6 +72,28 @@ def persistent_homology(
     long_holes = [h for h in holes if h["lifetime"] > p75]
     finite_h1 = [h for h in holes if h["death"] is not None]
 
+    h2_pairs = []
+    cavities = []
+    if maxdim >= 2 and len(dgms) > 2:
+        h2 = np.asarray(dgms[2], dtype=float)
+        for birth, death in h2:
+            dinf = not np.isfinite(death)
+            dd = float(dvec.max() * 1.2) if dinf else float(death)
+            life = dd - float(birth)
+            h2_pairs.append((float(birth), None if dinf else float(death)))
+            cavities.append({
+                "birth": round(float(birth), 4),
+                "death": None if dinf else round(float(death), 4),
+                "lifetime": round(life, 4),
+            })
+    cavities.sort(key=lambda x: x["lifetime"], reverse=True)
+    long_cavities = [c for c in cavities if c["lifetime"] > p75]
+    finite_h2 = [c for c in cavities if c["death"] is not None]
+    beta2 = sum(
+        1 for b, d in h2_pairs
+        if b <= tau and (d is None or tau < d)
+    )
+
     A = ((D <= tau) & (~np.eye(n, dtype=bool))).astype(int)
     # β1 近似：环的独立数 = 边数 - 节点数 + 连通块数
     edges = int(A.sum() // 2)
@@ -83,14 +107,20 @@ def persistent_homology(
         "p75": round(p75, 4),
         "beta0": int(comp),
         "beta1_at_threshold": int(beta1),
+        "beta2_at_threshold": int(beta2),
         "h0_merge_radius": round(h0_merge_max, 4),
         "h1_count": int(len(holes)),
         "h1_finite_count": int(len(finite_h1)),
         "beta1_long": int(len(long_holes)),
         "long_holes": long_holes[:5],
         "top_holes": holes[:5],
+        "h2_count": int(len(cavities)),
+        "h2_finite_count": int(len(finite_h2)),
+        "beta2_long": int(len(long_cavities)),
+        "h2_max_lifetime": round(float(cavities[0]["lifetime"]), 4) if cavities else 0.0,
+        "long_cavities": long_cavities[:5],
+        "top_cavities": cavities[:5],
     }
-
 
 def _component_count(A) -> int:
     n = len(A)

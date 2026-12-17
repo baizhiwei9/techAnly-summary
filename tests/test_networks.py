@@ -57,6 +57,15 @@ def test_persistent_homology():
     assert res["available"] is True
     assert res["beta0"] >= 1
     assert res["h1_count"] >= 0
+    assert {"h2_count", "beta2_long", "top_cavities", "long_cavities"} <= set(res)
+    # 正八面体表面（1-骨架 + 反点距离 2）存在一个 H2 空腔
+    octa = np.ones((6, 6))
+    np.fill_diagonal(octa, 0.0)
+    for i in range(3):
+        octa[i, i + 3] = octa[i + 3, i] = 2.0
+    h2 = persistent_homology(octa, maxdim=2)
+    assert h2["h2_count"] >= 1
+    assert h2["beta2_at_threshold"] >= 1
 
 
 def test_spillover_diagnostics_degrades_gracefully():

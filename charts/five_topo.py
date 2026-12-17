@@ -188,6 +188,7 @@ def topo_calc(close, index_code=None, days=60):
         b0p = b0n = None
     curv_mean = float(np.mean(curv))
     mkt = MT.hermer2_score(b0, b1, curv_mean, b0p, b0n)
+    mkt.update({k: mf.get(k, MT._H2_DEFAULTS[k]) for k in MT._H2_DEFAULTS if k in mf})
     try:
         trend = MT.trend_layer(close, index_code=index_code)
     except Exception:
@@ -219,7 +220,12 @@ def topo_calc(close, index_code=None, days=60):
                 diag=diag, gap_trend=gt, sync_abs=sync_abs,
                 agg=float(A), mom=float(M),
                 betti_comps=betti_comps, betti_label=betti_label,
-                betti_c_min=betti_c_min)
+                betti_c_min=betti_c_min,
+                beta2_at_threshold=int(mf.get("beta2_at_threshold", 0)),
+                h2_count=int(mf.get("h2_count", 0)),
+                h2_finite_count=int(mf.get("h2_finite_count", 0)),
+                beta2_long=int(mf.get("beta2_long", 0)),
+                h2_max_lifetime=float(mf.get("h2_max_lifetime", 0.0)))
 
 def verdict(trend, mkt):
     """明确多空结论：3 票制（近5日/近10日/vs MA60）。返回 (标签, 颜色, 明细行)。"""
@@ -658,10 +664,14 @@ def draw_betti(ax, T):
                 path_effects=[matplotlib.patheffects.withStroke(linewidth=3.0,
                                                                 foreground="white")])
 
-    # 底部：β0/β1 含义（子结构关系的硬数字）
+    # 底部：β0/β1/β2 含义（子结构关系的硬数字）
+    b2 = int(T.get("beta2_at_threshold", 0))
+    h2n = int(T.get("h2_count", 0))
+    h2life = float(T.get("h2_max_lifetime", 0.0))
     ax.text(0.5, 0.015,
-            "β0 连通簇 = %d（分裂成 %d 伙）｜β1 闭环 = %d（内部独立方向环）｜阈值 corr≥%.2f"
-            % (b0, b0, b1, c_min),
+            "β0 连通簇 = %d（分裂成 %d 伙）｜β1 闭环 = %d（内部独立方向环）｜"
+            "β2 空腔 = %d（H2=%d，最长寿命 %.2f，仅展示）｜阈值 corr≥%.2f"
+            % (b0, b0, b1, b2, h2n, h2life, c_min),
             transform=ax.transAxes, ha="center", va="bottom",
             fontsize=FS["legend"] - 3.5, color="#0d2b5e", weight="bold",
             bbox=dict(boxstyle="round,pad=0.32", fc="white", ec="#d5d5d5", lw=1.0,
@@ -689,7 +699,7 @@ def draw_betti(ax, T):
     ax.set_xticks([]); ax.set_yticks([])
     for sp in ax.spines.values():
         sp.set_visible(False)
-    ax.set_title("⑥ 子结构（Betti 分组）· β0＝几伙人 / β1＝几个独立闭环",
+    ax.set_title("⑥ 子结构（Betti 分组）· β0＝几伙人 / β1＝几个独立闭环 / β2＝H2空腔",
                  fontsize=FS["p_title"], color=INK, pad=8, loc="left", weight="bold")
 
 
@@ -998,7 +1008,7 @@ def build(out=None, panel_dir=None, days=60, targets=None):
     fig.text(0.020, 1 - 0.86 / fig_h,
              "先看顶上四象限定「机会还是风险」，再逐行看「结构到底撕裂到什么程度」："
              "① UMAP 结构位置 ② 阵营块图（对角=同伙/非对角=不同伙） ③ 聚合度刻度尺 "
-             "④ 联动网络（里奇曲率+里奇流） ⑤ 阵营内外相关走势 ⑥ 子结构（Betti 分组：β0/β1 连通簇）　"
+             "④ 联动网络（里奇曲率+里奇流） ⑤ 阵营内外相关走势 ⑥ 子结构（Betti 分组：β0/β1 连通簇 + β2/H2空腔）　"
              "（窗口默认 60，可用 --days 20/40/60/120 切换）",
              fontsize=FS["fig_note"], color=MUTED, va="top")
     fig.text(0.020, 0.20 / fig_h,
