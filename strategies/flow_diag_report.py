@@ -42,7 +42,8 @@ def _resolve_date(d=None):
         if d:
             r, _ok, _n = trade_day.resolve(d.replace('-', ''))
             return r.replace('-', '')
-        return trade_day.resolve().replace('-', '')
+        r, _ok, _n = trade_day.resolve()
+        return str(r).replace('-', '')
     except Exception:
         return (d or datetime.datetime.now().strftime('%Y%m%d')).replace('-', '')
 
