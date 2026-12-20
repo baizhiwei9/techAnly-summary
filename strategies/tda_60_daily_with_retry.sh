@@ -17,10 +17,19 @@ RETRY_WAIT=120   # 重试间隔(秒)
 ok_flag=0
 
 # 0) 非交易日（周末/节假日）→ 直接跳过，不发旧报告也不告警
-if ! /usr/bin/python3 "$SELF_DIR"/trade_day.py --fmt d8 >/dev/null 2>&1; then
-  echo "[监控] trade_day 解析失败，按交易日继续" >> "$LOG"
-fi
-IS_OPEN=$(/usr/bin/python3 -c "import sys; sys.path.insert(0,'bin'); import trade_day; _,ok,_=trade_day.resolve(); print(1 if ok else 0)" 2>/dev/null || echo 1)
+# 2026-12-21 修：原来 import 的是 bin/trade_day.py（2026-11-27 迁家后 bin/ 里没了），
+# import 失败 → 默认 1 → 永远当交易日 → 被 v2 跳过后被判成"没发成功"重试 3 次并告警。
+# 现在从脚本同目录（$SELF_DIR/trade_day.py）导入；解析失败才按交易日继续。
+IS_OPEN=$(/usr/bin/python3 - "$SELF_DIR" <<'PY' 2>/dev/null || echo 1
+import sys
+sys.path.insert(0, sys.argv[1])
+import trade_day
+try:
+    print(1 if trade_day.is_open()[0] else 0)
+except Exception:
+    print(1)
+PY
+)
 if [ "$IS_OPEN" != "1" ]; then
   echo "[监控] ✅ 今日非交易日，跳过 TDA 日报（不重复发送）@ $(date '+%F %T')" >> "$LOG"
   exit 0
@@ -32,8 +41,19 @@ for attempt in $(seq 1 $MAX_RETRY); do
   # 0) 前置：更新动量面板(数据准备)。失败不阻断，面板可能已有。
   if [ "$attempt" -eq 1 ]; then
     echo "[监控] 更新动量面板(build_momentum)..." >> "$LOG"
-    /usr/bin/python3 "$SELF_DIR"/build_momentum.py >> "$LOG" 2>&1
-    echo "[监控] 面板更新退出码=$?" >> "$LOG"
+    # 2026-12-21 修：build_momentum.py 2026-11-27 随迁家搬到 datahub 的 jobs/ 了，
+    # 原路径 strategies/build_momentum.py 不存在（每次 rc=2 刷日志）。
+    MOMENTUM="$SELF_DIR/build_momentum.py"
+    if [ ! -f "$MOMENTUM" ] && [ -n "${DATAHUB_ROOT:-}" ] \
+       && [ -f "$DATAHUB_ROOT/jobs/build_momentum.py" ]; then
+      MOMENTUM="$DATAHUB_ROOT/jobs/build_momentum.py"
+    fi
+    if [ -f "$MOMENTUM" ]; then
+      /usr/bin/python3 "$MOMENTUM" >> "$LOG" 2>&1
+      echo "[监控] 面板更新退出码=$? ($MOMENTUM)" >> "$LOG"
+    else
+      echo "[监控] build_momentum.py 未找到（DATAHUB_ROOT=${DATAHUB_ROOT:-空}），跳过面板更新" >> "$LOG"
+    fi
   fi
 
   # 1) 生成+发送日报
@@ -42,10 +62,14 @@ for attempt in $(seq 1 $MAX_RETRY); do
   rc=$?
   echo "[监控] v2 退出码=$rc" >> "$LOG"
 
-  # 2) 校验：进程正常退出 且 日志含飞书成功
+  # 2) 校验：进程正常退出 且 日志含飞书成功；或 v2 判定非交易日主动跳过
   if [ $rc -eq 0 ] && grep -q "飞书已发送.*success\|飞书已发送.*StatusCode.:0" "$LOG"; then
     ok_flag=1
     echo "[监控] ✅ 发送成功，任务完成。" >> "$LOG"
+    break
+  elif [ $rc -eq 0 ] && grep -q "今日非交易日，跳过 TDA 日报" "$LOG"; then
+    ok_flag=1
+    echo "[监控] ✅ 今日非交易日，v2 已跳过（不算失败）@ $(date '+%F %T')" >> "$LOG"
     break
   else
     echo "[监控] ⚠️ 第 $attempt 次未能确认发送成功(rc=$rc)。" >> "$LOG"
