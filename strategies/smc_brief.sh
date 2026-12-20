@@ -9,7 +9,9 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${OPENCLAW_WORKSPACE:-$HOME/.openclaw/workspace}" || exit 1
 tag="${1:-day}"
-trade=$(python3 -c "import sys; sys.path.insert(0,'bin'); import trade_day; print('1' if trade_day.is_open()[0] else '0')" 2>/dev/null)
+# 2026-12-21 修：trade_day.py 在 $SELF_DIR（不在 bin/）；import 失败会让
+# trade 为空 → 恒判「非交易日」静默跳过（日报永远不发，还不报错）。
+trade=$(python3 -c "import sys; sys.path.insert(0,'$SELF_DIR'); import trade_day; print('1' if trade_day.is_open()[0] else '0')" 2>/dev/null)
 if [ "$trade" != "1" ]; then
   echo "[$(date '+%F %T')] 非交易日，跳过 SMC ${tag} 开盘播报"
   exit 0

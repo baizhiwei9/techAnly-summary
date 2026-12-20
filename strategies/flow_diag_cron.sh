@@ -7,7 +7,9 @@ set -uo pipefail
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${OPENCLAW_WORKSPACE:-$HOME/.openclaw/workspace}" || exit 1
 PUSH="${1:-both}"
-D8=$(python3 -c "import sys;sys.path.insert(0,'bin');import trade_day;print(trade_day.resolve().replace('-',''))" 2>/dev/null)
+# 2026-12-21 修：trade_day.py 迁家后在 $SELF_DIR（不在 bin/），且 resolve()
+# 返回的是 (日, 是否交易日, 说明) 元组 —— 老写法既 import 不到、.replace 也会抛。
+D8=$(python3 -c "import sys;sys.path.insert(0,'$SELF_DIR');import trade_day;print(trade_day.resolve()[0])" 2>/dev/null)
 [ -z "$D8" ] && D8=$(date +%Y%m%d)
 LOG=.cache/flow_diag_cron.log
 mkdir -p .cache
