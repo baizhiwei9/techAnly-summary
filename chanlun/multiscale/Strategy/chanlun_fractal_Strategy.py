@@ -169,6 +169,44 @@ def resample_to_weekly(bars):
 
 # === 信号分析 ===
 
+def _drop_invalidated_signals(df, signals):
+    """过滤止损已经被后续 K 线突破的信号。
+
+    买点防守价（stop_loss）在信号后被向下跌破、卖点防守价被向上涨破，
+    说明原结构判断已经失效，不能再当作当前有效信号（尤其 15m 不过交易闸门，
+    若不在这里过滤，一卖会被一直保留到下一个结构点出现）。
+    信号所在 K 线自身不计入：防守价通常就是该信号参考的前高/前低。
+    """
+    if not signals:
+        return []
+    highs = pd.to_numeric(df["high"], errors="coerce").to_numpy(dtype=float)
+    lows = pd.to_numeric(df["low"], errors="coerce").to_numpy(dtype=float)
+    n = len(df)
+    kept = []
+    for sig in signals:
+        try:
+            idx = int(sig[0])
+            kind = str(sig[1])
+            stop_loss = float(sig[2])
+        except (TypeError, ValueError, IndexError):
+            kept.append(sig)
+            continue
+        if idx < 0 or idx >= n or not np.isfinite(stop_loss):
+            kept.append(sig)
+            continue
+        if kind.startswith("B"):
+            after = lows[idx + 1:]
+            invalidated = after.size > 0 and bool(np.nanmin(after) < stop_loss)
+        elif kind.startswith("S"):
+            after = highs[idx + 1:]
+            invalidated = after.size > 0 and bool(np.nanmax(after) > stop_loss)
+        else:
+            invalidated = False
+        if not invalidated:
+            kept.append(sig)
+    return kept
+
+
 def analyze_symbol(bars, min_bars=50, tf_id="daily", use_gates=True):
     """
     对单个品种单一级别进行分型版分析
@@ -185,6 +223,7 @@ def analyze_symbol(bars, min_bars=50, tf_id="daily", use_gates=True):
     try:
         df = calculate_structure_indicators(df)
         signals = detect_structure_signals(df)
+        signals = _drop_invalidated_signals(df, signals)
     except Exception as e:
         print(f"    分型版分析异常: {e}")
         return []
