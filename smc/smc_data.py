@@ -154,7 +154,9 @@ def _fut_min(code, per):
     for attempt in range(2):
         try:
             import akshare as ak
-            d = _norm(ak.futures_zh_minute_sina(symbol=code, period=per))
+            fn = (getattr(ak, "futures_zh_minute_sina", None)
+                  or getattr(ak, "futures_zh_min_sina", None))
+            d = _norm(fn(symbol=code, period=per))
             d = _drop_inprogress(d, per)
             if d is not None and len(d) > 100:
                 _log(f"{code} {per}m via SINA rows={len(d)}")

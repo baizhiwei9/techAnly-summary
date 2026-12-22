@@ -153,7 +153,9 @@ def fetch_silicon_data(start_date: str, end_date: str) -> pd.DataFrame:
     all_dfs = []
     for contract in contracts:
         try:
-            df = ak.futures_zh_minute_sina(symbol=contract, period='15')
+            fn = (getattr(ak, "futures_zh_minute_sina", None)
+                  or getattr(ak, "futures_zh_min_sina", None))
+            df = fn(symbol=contract, period='15')
             df['datetime'] = pd.to_datetime(df['datetime'])
             all_dfs.append(df)
         except Exception as e:

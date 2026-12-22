@@ -183,7 +183,9 @@ def get_futures_15min_data(symbol, days=500):
             df = df.sort_values('datetime').reset_index(drop=True)
             return df
         else:
-            df = ak.futures_zh_minute_sina(symbol=symbol, period='15')
+            fn = (getattr(ak, "futures_zh_minute_sina", None)
+                  or getattr(ak, "futures_zh_min_sina", None))
+            df = fn(symbol=symbol, period='15')
             if df is None or len(df) < 200:
                 return None
             df = df.rename(columns={

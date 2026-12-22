@@ -214,7 +214,13 @@ def sina_fut_kline(symbol="IF0", freq="15"):
     """新浪期指分钟K线 (含 hold=OI)."""
     try:
         from data_hub import ak as ak
-        d = ak.futures_zh_minute_sina(symbol=symbol, period=str(freq))
+        fn = (getattr(ak, "futures_zh_minute_sina", None)
+              or getattr(ak, "futures_zh_min_sina", None))
+        if fn is None:
+            import akshare as _ak
+            fn = (getattr(_ak, "futures_zh_minute_sina", None)
+                  or getattr(_ak, "futures_zh_min_sina", None))
+        d = fn(symbol=symbol, period=str(freq))
         if d is None or len(d) == 0:
             return None
         d = d.rename(columns={"datetime": "t", "hold": "oi"})

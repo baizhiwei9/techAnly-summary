@@ -11,6 +11,16 @@ import time
 import akshare as ak
 
 
+def _futures_zh_minute_sina(symbol, period):
+    """akshare 1.20.88 起把 futures_zh_minute_sina 改名为 futures_zh_min_sina。"""
+    fn = (getattr(ak, "futures_zh_minute_sina", None)
+          or getattr(ak, "futures_zh_min_sina", None))
+    if fn is None:
+        raise AttributeError(
+            "akshare 未提供期货分钟线接口（futures_zh_minute_sina / futures_zh_min_sina）")
+    return fn(symbol=symbol, period=period)
+
+
 def _to_float(value, default=0.0):
     """把 K 线里的数值字段转 float；缺失/非数值（持仓量偶尔为空）兜底为 default。"""
     try:
@@ -22,7 +32,7 @@ def _to_float(value, default=0.0):
 
 def get_futures_15min_akshare(symbol):
     """AKShare获取期货15分钟K线数据（含持仓量 open_interest）。"""
-    df = ak.futures_zh_minute_sina(symbol=symbol, period="15")
+    df = _futures_zh_minute_sina(symbol, "15")
     result = []
     for _, row in df.iterrows():
         result.append({
@@ -40,7 +50,7 @@ def get_futures_15min_akshare(symbol):
 
 def get_futures_5min_akshare(symbol):
     """AKShare获取期货5分钟K线数据"""
-    df = ak.futures_zh_minute_sina(symbol=symbol, period="5")
+    df = _futures_zh_minute_sina(symbol, "5")
     result = []
     for _, row in df.iterrows():
         result.append({
@@ -140,7 +150,7 @@ def get_futures_5min(symbol):
 
 def get_futures_60min_akshare(symbol):
     """AKShare获取期货60分钟K线数据"""
-    df = ak.futures_zh_minute_sina(symbol=symbol, period="60")
+    df = _futures_zh_minute_sina(symbol, "60")
     result = []
     for _, row in df.iterrows():
         result.append({
