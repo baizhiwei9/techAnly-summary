@@ -55,6 +55,9 @@ _LAZY = {
     "draw_engine_compare": ("compare", "main"),
     # trend_panel（五大宽基趋势面板）
     "build_trend_panel": ("trend_panel", "build"),
+    # wave_ma（八浪结构：MA40 穿越+分型切浪、MA160 定级别、最近回调关键位、下跌完成度）
+    "analyze_wave": ("wave_ma", "analyze"),
+    "draw_wave_ma": ("wave_ma", "main"),
     # wyckoff（威科夫三层图；算法在 wyckoff/logic.py）
     "plot_wyckoff": ("wyckoff_chart", "plot_wyckoff"),
     "draw_wyckoff": ("wyckoff_chart", "draw"),
@@ -62,7 +65,7 @@ _LAZY = {
 
 __all__ = list(_LAZY.keys()) + [
     "chan_fractal", "chan_vwap", "chan_ma", "buypoint",
-    "topology", "terrain", "compare", "common", "trend_panel",
+    "topology", "terrain", "compare", "common", "trend_panel", "wave_ma",
 ]
 
 
