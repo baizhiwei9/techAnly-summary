@@ -8,6 +8,11 @@ import os
 import pandas as pd
 import numpy as np
 from datetime import datetime
+
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
 from chanlun.multiscale.chanlun_backtest.data import fetch_astock_data
 from chanlun.multiscale.chanlun_backtest.indicators import calculate_all_indicators
 from chanlun.multiscale.chanlun_backtest.index_factors import calc_index_capital_factor as calc_capital_factor, format_capital_factor, evaluate_capital_quality
@@ -40,7 +45,7 @@ def fetch_market_amount_data(start_date: str, end_date: str) -> pd.DataFrame:
     end_dt = datetime.strptime(end_date, '%Y-%m-%d')
 
     try:
-        df = ak.stock_zh_index_daily_tx(symbol=MARKET_INDEX_SYMBOL)
+        df = ak_call(ak, 'stock_zh_index_daily_tx', symbol=MARKET_INDEX_SYMBOL)
     except Exception as e:
         print(f"获取全市场(中证全指)成交额失败: {e}")
         return pd.DataFrame()
@@ -71,7 +76,7 @@ def fetch_index_data(index_code: str, start_date: str, end_date: str) -> pd.Data
         symbol = f"sh{index_code}"  # 上证指数
     
     try:
-        df = ak.stock_zh_index_daily(symbol=symbol)
+        df = ak_call(ak, 'stock_zh_index_daily', symbol=symbol)
     except Exception as e:
         print(f"获取指数 {index_code} 数据失败: {e}")
         return pd.DataFrame()

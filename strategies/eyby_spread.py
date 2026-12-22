@@ -48,6 +48,14 @@ os.makedirs(CACHE, exist_ok=True)
 
 SIGN = '📎 来自 OpenClaw.EYBY'
 
+# 仓库根加入 sys.path：脚本可直接 python3 strategies/eyby_spread.py
+if WS not in sys.path:
+    sys.path.insert(0, WS)
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
+
 # ======================= 缓存工具 =======================
 def _cache_path(name):
     return os.path.join(CACHE, f'{name}.csv')
@@ -117,9 +125,9 @@ def get_hs300_price_daily():
     """沪深300 日频收盘价（用于月频→日频反推 PE）。"""
     try:
         from data_hub import ak as ak
-        df = ak.stock_zh_index_hist_csindex(symbol='000300',
-                                            start_date='20040101',
-                                            end_date=dt.date.today().strftime('%Y%m%d'))
+        df = ak_call(ak, 'stock_zh_index_hist_csindex', symbol='000300',
+                     start_date='20040101',
+                     end_date=dt.date.today().strftime('%Y%m%d'))
         df['date'] = pd.to_datetime(df['日期'])
         df = df.rename(columns={'收盘': 'close'})
         df = df[['date', 'close']].dropna()
@@ -217,7 +225,7 @@ def get_bond_10y(force=False):
     from data_hub import ak as ak
     try:
         # 用 bond_zh_us_rate 接口（数据完整 1990-至今）
-        df = ak.bond_zh_us_rate(start_date='20040101')
+        df = ak_call(ak, 'bond_zh_us_rate', start_date='20040101')
         df['日期'] = pd.to_datetime(df['日期'])
         df10 = df.rename(columns={'日期': 'date', '中国国债收益率10年': 'yield_10y'})
         df10 = df10[['date', 'yield_10y']].dropna()

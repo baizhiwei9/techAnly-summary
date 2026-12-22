@@ -67,6 +67,11 @@ except Exception:
 
 import misc.core.datahub as DH
 
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
+
 # ── 东财开关（2026-11-14 大佬定：默认一个东财请求都不发，它那边一直限流）──
 _ALLOW_EM = os.environ.get("TECH_ALLOW_EM", "0").strip().lower() in ("1", "true", "yes", "on")
 
@@ -199,7 +204,7 @@ def _ak_hfq_local(sym, days):
 
     # ① 新浪：个股与 ETF 都支持 hfq（历史实测最稳）
     try:
-        d = ak.stock_zh_a_daily(symbol=sina, adjust="hfq")
+        d = ak_call(ak, "stock_zh_a_daily", symbol=sina, adjust="hfq")
         rows = _std(d)
         if rows:
             return rows
@@ -223,8 +228,8 @@ def _ak_hfq_local(sym, days):
             d = ak.fund_etf_hist_em(symbol=code, period="daily", start_date=start,
                                     end_date=end, adjust="hfq")
         else:
-            d = ak.stock_zh_a_hist(symbol=code, period="daily", start_date=start,
-                                   end_date=end, adjust="hfq")
+            d = ak_call(ak, "stock_zh_a_hist", symbol=code, period="daily", start_date=start,
+                        end_date=end, adjust="hfq")
         return _std(d)
     except Exception:  # noqa: BLE001
         return None

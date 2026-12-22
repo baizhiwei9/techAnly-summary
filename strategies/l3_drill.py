@@ -53,6 +53,11 @@ import argparse
 import datetime
 from collections import defaultdict
 
+try:
+    from misc.core.ak_compat import ak_require
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_require
+
 WS = os.environ.get("OPENCLAW_WORKSPACE") or (__import__("ocsecrets").workspace())
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -551,7 +556,7 @@ def bench_ret(date8, n_days=160):
             from data_hub import ak as ak
             # ⚠️ index_zh_a_hist 逐月翻页太慢（108 行要 27s），
             #    stock_zh_index_daily_em 一次拉全量（5304 行 / 1.4s）
-            a = _ak_timeout(ak.stock_zh_index_daily_em, symbol="sh000300", timeout=20)
+            a = _ak_timeout(ak_require(ak, "stock_zh_index_daily_em"), symbol="sh000300", timeout=20)
             if a is not None and len(a):
                 a = a.rename(columns={"date": "trade_date"})
                 a["trade_date"] = a["trade_date"].astype(str).str.replace("-", "")

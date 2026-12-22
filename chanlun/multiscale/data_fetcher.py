@@ -10,15 +10,15 @@ import json
 import time
 import akshare as ak
 
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
+
 
 def _futures_zh_minute_sina(symbol, period):
-    """akshare 1.20.88 起把 futures_zh_minute_sina 改名为 futures_zh_min_sina。"""
-    fn = (getattr(ak, "futures_zh_minute_sina", None)
-          or getattr(ak, "futures_zh_min_sina", None))
-    if fn is None:
-        raise AttributeError(
-            "akshare 未提供期货分钟线接口（futures_zh_minute_sina / futures_zh_min_sina）")
-    return fn(symbol=symbol, period=period)
+    """兼容 akshare 1.20.88 起的接口改名（futures_zh_minute_sina → futures_zh_min_sina）。"""
+    return ak_call(ak, "futures_zh_minute_sina", symbol=symbol, period=period)
 
 
 def _to_float(value, default=0.0):

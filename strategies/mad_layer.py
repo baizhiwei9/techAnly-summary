@@ -43,6 +43,11 @@ import socket
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
+
 def _repo_root(start):
     """向上探测仓库根：同时含 bin/ 与 core/ 的那一层（2026-11-12 目录整理后可任意层级）。"""
     d = os.path.dirname(os.path.abspath(start))
@@ -209,7 +214,7 @@ def _ak_hfq_local(sym, days):
 
     # ① 新浪：个股与 ETF 都支持 hfq（历史实测最稳）
     try:
-        d = ak.stock_zh_a_daily(symbol=sina, adjust="hfq")
+        d = ak_call(ak, "stock_zh_a_daily", symbol=sina, adjust="hfq")
         rows = _std(d)
         if rows:
             return rows
@@ -233,8 +238,8 @@ def _ak_hfq_local(sym, days):
             d = ak.fund_etf_hist_em(symbol=code, period="daily", start_date=start,
                                     end_date=end, adjust="hfq")
         else:
-            d = ak.stock_zh_a_hist(symbol=code, period="daily", start_date=start,
-                                   end_date=end, adjust="hfq")
+            d = ak_call(ak, "stock_zh_a_hist", symbol=code, period="daily", start_date=start,
+                        end_date=end, adjust="hfq")
         return _std(d)
     except Exception:  # noqa: BLE001
         return None

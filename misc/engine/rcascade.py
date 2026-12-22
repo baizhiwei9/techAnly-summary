@@ -84,6 +84,11 @@ except Exception:                                                # noqa: BLE001
 import numpy as np                                               # noqa: E402
 import pandas as pd                                              # noqa: E402
 
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
+
 WS = _WS
 OUT_DEFAULT = os.path.join(WS, ".cache", "rcascade_daily.png")
 
@@ -250,7 +255,7 @@ def _from_akshare(typ, code):
                 d = d[["date", "open", "high", "low", "close"]].copy()
         else:
             prefix = "sz" if typ == "index_sz" else "sh"
-            d = ak.stock_zh_index_daily(symbol=prefix + _c6)
+            d = ak_call(ak, 'stock_zh_index_daily', symbol=prefix + _c6)
             d = d[["date", "open", "high", "low", "close"]].copy()
     except Exception as e:                                       # noqa: BLE001
         print("[WARN] akshare %s(%s): %s" % (typ, code, str(e)[:90]))

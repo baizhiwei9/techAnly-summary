@@ -32,6 +32,11 @@ import time
 import sys
 from datetime import datetime
 
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
+
 
 import numpy as np
 import pandas as pd
@@ -154,9 +159,7 @@ def _fut_min(code, per):
     for attempt in range(2):
         try:
             import akshare as ak
-            fn = (getattr(ak, "futures_zh_minute_sina", None)
-                  or getattr(ak, "futures_zh_min_sina", None))
-            d = _norm(fn(symbol=code, period=per))
+            d = _norm(ak_call(ak, "futures_zh_minute_sina", symbol=code, period=per))
             d = _drop_inprogress(d, per)
             if d is not None and len(d) > 100:
                 _log(f"{code} {per}m via SINA rows={len(d)}")
