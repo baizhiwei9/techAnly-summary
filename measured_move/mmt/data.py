@@ -86,6 +86,8 @@ def resample_weekly(df: pd.DataFrame) -> pd.DataFrame:
 def fetch_60m(symbol: str, period: str = "60") -> pd.DataFrame:
     """Optional 60-minute data for turning-timing confirmation only."""
     import akshare as ak
-    raw = ak.futures_zh_minute_sina(symbol=symbol, period=period)
+    fn = (getattr(ak, "futures_zh_minute_sina", None)
+          or getattr(ak, "futures_zh_min_sina", None))
+    raw = fn(symbol=symbol, period=period)
     df = normalize(raw)
     return df

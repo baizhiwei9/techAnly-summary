@@ -100,14 +100,31 @@ def test_xgboost_adapter_uses_new_feature_count(tmp_path, monkeypatch):
 
 
 def test_data_fetcher_keeps_open_interest_from_akshare(monkeypatch):
+    import types
     df = pd.DataFrame([{
         "datetime": "2026-12-14 21:00:00", "open": 1, "high": 2, "low": 0.5,
         "close": 1.5, "volume": 10, "hold": 12345,
     }])
-    monkeypatch.setattr(data_fetcher.ak, "futures_zh_minute_sina",
-                        lambda symbol, period: df)
+    # 模拟 akshare 1.20.88+：只暴露改名后的 futures_zh_min_sina，
+    # 不再依赖已安装 akshare 的版本/旧属性。
+    fake_ak = types.SimpleNamespace(
+        futures_zh_min_sina=lambda symbol, period: df)
+    monkeypatch.setattr(data_fetcher, "ak", fake_ak)
     bars = data_fetcher.get_futures_15min_akshare("CU0")
     assert bars[0]["open_interest"] == 12345.0
+
+
+def test_data_fetcher_accepts_old_akshare_name(monkeypatch):
+    import types
+    df = pd.DataFrame([{
+        "datetime": "2026-12-14 21:00:00", "open": 1, "high": 2, "low": 0.5,
+        "close": 1.5, "volume": 10, "hold": 54321,
+    }])
+    fake_ak = types.SimpleNamespace(
+        futures_zh_minute_sina=lambda symbol, period: df)
+    monkeypatch.setattr(data_fetcher, "ak", fake_ak)
+    bars = data_fetcher.get_futures_15min_akshare("CU0")
+    assert bars[0]["open_interest"] == 54321.0
 
 
 def test_data_fetcher_keeps_open_interest_from_sina(monkeypatch):
