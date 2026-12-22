@@ -25,6 +25,11 @@ import os, sys, json, math, warnings, traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
+
 # ── 路径 ─────────────────────────────────────────────
 WORKSPACE = Path(os.path.expanduser("~/.openclaw/workspace"))
 sys.path.insert(0, str(WORKSPACE / 'bin'))
@@ -295,7 +300,7 @@ def get_bond_yield():
         from data_hub import ak as ak
         signal.signal(signal.SIGALRM, _timeout_handler)
         signal.alarm(HTTP_TIMEOUT)
-        df = ak.bond_zh_us_rate(start_date=(datetime.now(TZ)-timedelta(days=30)).strftime('%Y%m%d'))
+        df = ak_call(ak, 'bond_zh_us_rate', start_date=(datetime.now(TZ)-timedelta(days=30)).strftime('%Y%m%d'))
         signal.alarm(0)
         if df is not None and not df.empty:
             row = df.iloc[-1]

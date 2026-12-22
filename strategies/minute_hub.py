@@ -47,6 +47,11 @@ import numpy as np
 import pandas as pd
 import requests
 
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
+
 CACHE = os.path.join(os.environ.get("TECH_WS") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".cache/minute")
 H_TX = {"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"}
 H_SINA = {"User-Agent": "Mozilla/5.0", "Referer": "https://finance.sina.com.cn/"}
@@ -92,7 +97,7 @@ def sina_kline(code, freq="15"):
     """akshare stock_zh_a_minute. code: sh000001 / sz399006 / sz300308."""
     try:
         from data_hub import ak as ak
-        d = ak.stock_zh_a_minute(symbol=code, period=str(freq))
+        d = ak_call(ak, "stock_zh_a_minute", symbol=code, period=str(freq))
         if d is None or len(d) == 0:
             return None
         d = d.rename(columns={"day": "t"})
@@ -214,13 +219,7 @@ def sina_fut_kline(symbol="IF0", freq="15"):
     """新浪期指分钟K线 (含 hold=OI)."""
     try:
         from data_hub import ak as ak
-        fn = (getattr(ak, "futures_zh_minute_sina", None)
-              or getattr(ak, "futures_zh_min_sina", None))
-        if fn is None:
-            import akshare as _ak
-            fn = (getattr(_ak, "futures_zh_minute_sina", None)
-                  or getattr(_ak, "futures_zh_min_sina", None))
-        d = fn(symbol=symbol, period=str(freq))
+        d = ak_call(ak, "futures_zh_minute_sina", symbol=symbol, period=str(freq))
         if d is None or len(d) == 0:
             return None
         d = d.rename(columns={"datetime": "t", "hold": "oi"})

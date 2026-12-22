@@ -7,6 +7,11 @@ import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
 
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
+
 # ── 东财开关（2026-11-14 大佬定：默认一个东财请求都不发，它那边一直限流）──
 ALLOW_EM = os.environ.get("TECH_ALLOW_EM", "0").strip().lower() in ("1", "true", "yes", "on")
 
@@ -153,9 +158,7 @@ def fetch_silicon_data(start_date: str, end_date: str) -> pd.DataFrame:
     all_dfs = []
     for contract in contracts:
         try:
-            fn = (getattr(ak, "futures_zh_minute_sina", None)
-                  or getattr(ak, "futures_zh_min_sina", None))
-            df = fn(symbol=contract, period='15')
+            df = ak_call(ak, "futures_zh_minute_sina", symbol=contract, period='15')
             df['datetime'] = pd.to_datetime(df['datetime'])
             all_dfs.append(df)
         except Exception as e:
@@ -206,7 +209,7 @@ def fetch_astock_data(symbol: str, start_date: str, end_date: str, period: str =
         df = None
         # 默认零东财：新浪日线（qfq）。周/月线由日线本地重采样（新浪无 period 参数）
         try:
-            df = ak.stock_zh_a_daily(symbol=_sina_sym(symbol), adjust='qfq')
+            df = ak_call(ak, 'stock_zh_a_daily', symbol=_sina_sym(symbol), adjust='qfq')
         except Exception:
             df = None
         if df is not None and len(df):
@@ -227,7 +230,7 @@ def fetch_astock_data(symbol: str, start_date: str, end_date: str, period: str =
             print(f"获取 {symbol} {period} 数据失败：新浪源不可用，且东财已默认关闭（TECH_ALLOW_EM=0）")
             return pd.DataFrame()
         try:
-            df = ak.stock_zh_a_hist(
+            df = ak_call(ak, 'stock_zh_a_hist',
                 symbol=symbol,
                 period=period,
                 start_date=start_dt.strftime('%Y%m%d'),
@@ -256,7 +259,7 @@ def fetch_astock_data(symbol: str, start_date: str, end_date: str, period: str =
     else:
         # 默认零东财：新浪分钟线 stock_zh_a_minute（1/5/15/30/60）
         try:
-            df = ak.stock_zh_a_minute(symbol=_sina_sym(symbol), period=str(period), adjust='qfq')
+            df = ak_call(ak, 'stock_zh_a_minute', symbol=_sina_sym(symbol), period=str(period), adjust='qfq')
             df = df.rename(columns={'day': 'timestamp'})
             df['timestamp'] = pd.to_datetime(df['timestamp'])
             df = df[(df['timestamp'] >= start_dt) & (df['timestamp'] <= end_dt + timedelta(days=1))].copy()

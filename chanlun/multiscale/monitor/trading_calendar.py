@@ -15,12 +15,17 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
+
 
 def trade_dates():
     """A股交易日集合（akshare）；取不到时返回 None，由调用方按工作日兜底。"""
     try:
         import akshare as ak
-        return set(ak.tool_trade_date_hist_sina()["trade_date"].astype(str))
+        return set(ak_call(ak, "tool_trade_date_hist_sina")["trade_date"].astype(str))
     except Exception as e:  # noqa: BLE001
         print(f"  交易日判断异常: {e}，默认按工作日处理")
         return None

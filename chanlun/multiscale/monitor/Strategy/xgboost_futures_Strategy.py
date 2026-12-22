@@ -17,6 +17,11 @@ import xgboost as xgb
 import numpy as np
 import pandas as pd
 import akshare as ak
+
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
 from chanlun.multiscale.data_fetcher import get_index_15min as _get_index_15min
 from chanlun.multiscale.monitor.paths import STATE_DIR, state_path
 import pickle
@@ -183,9 +188,7 @@ def get_futures_15min_data(symbol, days=500):
             df = df.sort_values('datetime').reset_index(drop=True)
             return df
         else:
-            fn = (getattr(ak, "futures_zh_minute_sina", None)
-                  or getattr(ak, "futures_zh_min_sina", None))
-            df = fn(symbol=symbol, period='15')
+            df = ak_call(ak, "futures_zh_minute_sina", symbol=symbol, period='15')
             if df is None or len(df) < 200:
                 return None
             df = df.rename(columns={

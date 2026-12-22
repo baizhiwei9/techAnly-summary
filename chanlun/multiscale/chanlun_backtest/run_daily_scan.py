@@ -10,6 +10,11 @@ import json
 import argparse
 from datetime import datetime, timedelta
 
+try:
+    from misc.core.ak_compat import ak_call
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_call
+
 # ── 东财开关（2026-11-14 大佬定：默认一个东财请求都不发，它那边一直限流）──
 ALLOW_EM = os.environ.get("TECH_ALLOW_EM", "0").strip().lower() in ("1", "true", "yes", "on")
 
@@ -70,7 +75,7 @@ def fetch_data_akshare(symbol, name, func_name, period='daily'):
                 except Exception:
                     df = None
             if df is None or df.empty:
-                df = ak.stock_zh_a_daily(symbol=ss, adjust='qfq')
+                df = ak_call(ak, 'stock_zh_a_daily', symbol=ss, adjust='qfq')
             df = df.rename(columns={'date':'timestamp'})
             df['timestamp'] = pd.to_datetime(df['timestamp'])
             mask = (df['timestamp'] >= pd.to_datetime(start_date)) & \
@@ -79,8 +84,8 @@ def fetch_data_akshare(symbol, name, func_name, period='daily'):
         elif func_name == 'stock_zh_a_hist_min_em':
             # 默认零东财：新浪分钟线（stock_zh_a_minute，支持 1/5/15/30/60）
             try:
-                df = ak.stock_zh_a_minute(symbol=_sina_sym(symbol), period=str(period),
-                                          adjust='qfq')
+                df = ak_call(ak, 'stock_zh_a_minute', symbol=_sina_sym(symbol), period=str(period),
+                             adjust='qfq')
                 df = df.rename(columns={'day': 'timestamp'})
             except Exception:
                 if not ALLOW_EM:
@@ -93,7 +98,7 @@ def fetch_data_akshare(symbol, name, func_name, period='daily'):
                 )
                 df = df.rename(columns={'时间':'timestamp','开盘':'open','最高':'high','最低':'low','收盘':'close','成交量':'volume'})
         elif func_name == 'stock_zh_index_daily':
-            df = ak.stock_zh_index_daily(symbol=f"sh{symbol}")
+            df = ak_call(ak, "stock_zh_index_daily", symbol=f"sh{symbol}")
             # 过滤日期范围
             df['timestamp'] = pd.to_datetime(df['date'])
             mask = (df['timestamp'] >= start_date) & (df['timestamp'] <= end_date)

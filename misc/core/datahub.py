@@ -52,6 +52,11 @@ import time
 import urllib.parse
 import urllib.request
 
+try:
+    from .ak_compat import ak_require
+except ImportError:                    # 平铺布局（misc/core 在 sys.path 上）
+    from ak_compat import ak_require
+
 # 容器 IPv6 不通 → 强制 IPv4（必须在任何网络请求前生效）
 
 def _repo_root(start):
@@ -275,15 +280,15 @@ def _l1_akshare(sym, end, days):
         time.time() - max(days, 60) * 2.2 * 86400))
     try:
         if is_index(s):
-            df = _ak_call(ak.stock_zh_index_daily, symbol=to_sina(s))
+            df = _ak_call(ak_require(ak, "stock_zh_index_daily"), symbol=to_sina(s))
             if (df is None or not len(df)) and ALLOW_EM:
                 # 东财分支（默认关闭，TECH_ALLOW_EM=1 才进）
-                df = _ak_call(ak.index_zh_a_hist, symbol=s.split(".")[0], period="daily",
+                df = _ak_call(ak_require(ak, "index_zh_a_hist"), symbol=s.split(".")[0], period="daily",
                               start_date=start, end_date=end)
         elif is_hk(s):
-            df = _ak_call(ak.stock_hk_daily, symbol=s, adjust="qfq")
+            df = _ak_call(ak_require(ak, "stock_hk_daily"), symbol=s, adjust="qfq")
         else:
-            df = _ak_call(ak.stock_zh_a_daily, symbol=to_sina(s), adjust="qfq")
+            df = _ak_call(ak_require(ak, "stock_zh_a_daily"), symbol=to_sina(s), adjust="qfq")
             if df is None or not len(df):
                 # ETF/LOF 回退（stock_zh_a_daily 对场内基金常失败）→ 新浪基金日线
                 df = _ak_call(ak.fund_etf_hist_sina, symbol=to_sina(s))
