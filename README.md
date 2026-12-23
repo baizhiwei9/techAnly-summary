@@ -562,11 +562,13 @@ chanlun/                    ① 缠论（一套几何，三个口径分目录）
     Strategy/chanlun_fractal_Strategy.py       实盘策略（v1 信号 + 四级闸门）
     data_fetcher.py, run_*.py, structure_signals*.py 回测/扫描/对比
 
-smc/                        ② SMC + VWAP 六轨 + 模拟交易引擎
+smc/                        ② SMC + VWAP 六轨（算法本体）
   smc_core.py               FVG / OB / 摆动点 / VWAP 六轨（唯一口径）
-  smc_config.py             级别映射 / 标的池 / 风控参数
-  smc_engine.py smc_db.py smc_poll.py smc_notify.py smc_feishu.py   模拟交易引擎
-  smc_data.py smc_backtest.py smc_stop_compare.py smc_fvg_selftest.py
+  smc_config.py             级别映射
+  smc_fvg_selftest.py smc_pivot_levels_selftest.py   自测
+
+  ⚠️ 2026-12-23：模拟交易引擎/轮询/播报（smc_engine / smc_poll / smc_notify / smc_db /
+  smc_data / smc_feishu / smc_backtest / smc_stop_compare）已按大佬要求下线删除，只留算法。
 
 wavelet/                    ③ 小波
   acvmd_layer.py            AC1-VMD 趋势层（独立模块，不挂主报告）
