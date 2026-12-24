@@ -26,7 +26,7 @@ import socket as _socket
 _orig_gai = _socket.getaddrinfo
 _socket.getaddrinfo = lambda *a, **k: [r for r in _orig_gai(*a, **k) if r[0] == _socket.AF_INET]
 
-WS = os.path.expanduser("~/.openclaw/workspace")
+WS = (os.environ.get("OPENCLAW_WORKSPACE") or os.path.expanduser("~/.openclaw/workspace")).rstrip("/")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 def _resolve_date(d=None):
     """默认取最近交易日（非交易日自动回退），并确保 sector_rotation 缓存存在"""
@@ -49,23 +49,99 @@ SR = os.path.join(WS, '.cache/sector_rotation', f'{DATE[:4]}-{DATE[4:6]}-{DATE[6
 HIST = os.path.join(SR, 'hist')
 
 
+def _set_cache_date(d8):
+    """切换当前报告使用的交易日与缓存目录。"""
+    global DATE, D8, SR, HIST
+    DATE = D8 = str(d8).replace('-', '')
+    SR = os.path.join(WS, '.cache/sector_rotation', f'{DATE[:4]}-{DATE[4:6]}-{DATE[6:]}')
+    HIST = os.path.join(SR, 'hist')
+
+
+def _cache_ready(d8=None):
+    """当日缓存是否完整：summary/metrics/hist 齐全，且产业链涉及的板块均有历史。"""
+    dt = str(d8 or DATE).replace('-', '')
+    sr = os.path.join(WS, '.cache/sector_rotation', f'{dt[:4]}-{dt[4:6]}-{dt[6:]}')
+    hist = os.path.join(sr, 'hist')
+    if not (os.path.isfile(os.path.join(sr, 'summary.json'))
+            and os.path.isfile(os.path.join(sr, 'metrics.json'))
+            and os.path.isdir(hist)):
+        return False
+    if len([f for f in os.listdir(hist) if f.endswith('.json')]) < 80:
+        return False
+    chain_boards = {b for boards in CHAINS.values() for b in boards}
+    return all(os.path.isfile(os.path.join(hist, b + '.json')) for b in chain_boards)
+
+
+def _sector_script(name):
+    """定位板块轮动脚本：DataHub 运行时在 jobs/sector_rotation，旧布局在 WS/scripts。"""
+    try:
+        import _paths
+        root = _paths.repo_root()
+        cand = os.path.join(root, 'jobs', 'sector_rotation', name)
+        if os.path.isfile(cand):
+            return cand
+    except Exception:
+        pass
+    for base in (os.path.join(WS, 'scripts', 'sector_rotation'),
+                 os.path.join(WS, 'jobs', 'sector_rotation')):
+        cand = os.path.join(base, name)
+        if os.path.isfile(cand):
+            return cand
+    return ''
+
+
+def _latest_complete_date(upto=None):
+    """在 <= upto 的缓存目录中找最近一个完整交易日（YYYYMMDD）。"""
+    root = os.path.join(WS, '.cache', 'sector_rotation')
+    if not os.path.isdir(root):
+        return ''
+    limit = str(upto or DATE).replace('-', '')
+    dates = []
+    for name in os.listdir(root):
+        compact = name.replace('-', '')
+        if len(compact) == 8 and compact.isdigit() and compact <= limit:
+            dates.append(name)
+    for name in sorted(dates, reverse=True):
+        compact = name.replace('-', '')
+        if _cache_ready(compact):
+            return compact
+    return ''
+
+
 def ensure_sector_cache():
-    """若当日 sector_rotation 缓存缺失，自动跑一次抓取（akshare，约 90 秒）"""
-    need = ['summary.json', 'metrics.json']
-    if all(os.path.exists(os.path.join(SR, f)) for f in need) and os.path.isdir(HIST):
-        n = len([f for f in os.listdir(HIST) if f.endswith('.json')])
-        if n >= 80:
-            return True
+    """确保当日板块缓存完整；抓取失败时回退到最近完整交易日，避免空列表崩溃。"""
+    if _cache_ready(DATE):
+        return True
+
     import subprocess
     dd = f'{DATE[:4]}-{DATE[4:6]}-{DATE[6:]}'
-    print(f'[init] 缺少 {dd} 板块缓存，正在抓取…', file=sys.stderr)
-    r = subprocess.run([sys.executable, os.path.join(WS, 'scripts/sector_rotation/fetch_sector_data.py'), dd],
-                       capture_output=True, text=True, timeout=1800)
-    print((r.stdout or '')[-800:], file=sys.stderr)
-    rb = os.path.join(WS, 'scripts/sector_rotation/build_report.py')
-    if os.path.exists(rb):
-        subprocess.run([sys.executable, rb, dd], capture_output=True, text=True, timeout=1200)
-    return all(os.path.exists(os.path.join(SR, f)) for f in need)
+    print(f'[init] {dd} 板块缓存不完整，尝试补抓…', file=sys.stderr)
+    fetch = _sector_script('fetch_sector_data.py')
+    build = _sector_script('build_report.py')
+    if fetch:
+        r = subprocess.run([sys.executable, fetch, dd],
+                           capture_output=True, text=True, timeout=1800)
+        print((r.stdout or '')[-800:], file=sys.stderr)
+        if r.returncode == 0 and build:
+            rb = subprocess.run([sys.executable, build, dd],
+                                capture_output=True, text=True, timeout=1200)
+            if rb.returncode != 0:
+                print((rb.stderr or rb.stdout or '')[-800:], file=sys.stderr)
+    else:
+        print('[init] 未找到 sector_rotation/fetch_sector_data.py，跳过补抓', file=sys.stderr)
+
+    if _cache_ready(DATE):
+        return True
+
+    fallback = _latest_complete_date(DATE)
+    if fallback and fallback != DATE:
+        _set_cache_date(fallback)
+        print(f'[init] 当日缓存仍不完整，回退到最近完整交易日 {DATE}（{SR}）',
+              file=sys.stderr)
+        return True
+
+    print(f'[init] 找不到完整板块缓存（当前 {DATE}）', file=sys.stderr)
+    return False
 os.makedirs(CACHE, exist_ok=True)
 
 # 同花顺一级行业代码（.TI）
@@ -345,7 +421,10 @@ def pos(s, n=60):
 
 
 def amp5(s):
-    return statistics.mean([(s['high'][i] - s['low'][i]) / s['close'][i - 1] * 100 for i in range(-5, 0)])
+    n = min(5, len(s['close']) - 1)
+    vals = [(s['high'][i] - s['low'][i]) / s['close'][i - 1] * 100
+            for i in range(-n, 0)] if n > 0 else []
+    return statistics.mean(vals) if vals else 0.0
 
 
 def beta_corr(ra, rb):
@@ -649,19 +728,37 @@ def stage_b(chain):
       vs 主涨侧 → 跟涨比 fu / 强度比 su / 超额 exu  → 不跟涨 = 🔴掉队 or 🟡蓄势
       vs 主跌侧 → 跟跌比 fd / 强度比 sd / 超额 exd  → 不跟跌 = 🟢机会 / 🔴埋雷 / ⚪抱团
     """
+    ED = CFG['engine_days']
     boards = [b for b in CHAINS[chain] if os.path.exists(os.path.join(HIST, b + '.json'))]
-    data = {b: load(b) for b in boards}
+    data = {}
+    for b in boards:
+        try:
+            v = load(b)
+            if len(v['close']) >= 2 and len(v['amt']) >= 2:
+                data[b] = v
+        except Exception:
+            continue
+    if len(data) < 2:
+        return dict(chain=chain, engine=None, eng_dir='', up_eng=None, dn_eng=None,
+                    dn_rank=[], dn_med=None, rule=f'{ED}日累计排序 + 情绪升级校验',
+                    avg_amp=None, st={}, eng_days=ED,
+                    data_gap=f'可用板块历史不足（{len(data)}/{len(CHAINS[chain])}）')
+
     r = {b: rets(v) for b, v in data.items()}
     t5 = sum(sum(v['amt'][-5:]) for v in data.values())
     t20 = sum(sum(v['amt'][-20:]) for v in data.values())
 
     st = {}
     for b, v in data.items():
-        sh5 = sum(v['amt'][-5:]) / t5 * 100
-        sh20 = sum(v['amt'][-20:]) / t20 * 100
+        sh5 = sum(v['amt'][-5:]) / t5 * 100 if t5 else 0.0
+        sh20 = sum(v['amt'][-20:]) / t20 * 100 if t20 else 0.0
+        recent5 = v['amt'][-5:]
+        hist20 = v['amt'][-21:-1]
+        avg_recent = sum(recent5) / len(recent5) if recent5 else 0.0
+        avg_hist = sum(hist20) / len(hist20) if hist20 else 0.0
         st[b] = dict(cum=cum(v, CFG['lookback']), cum20=cum(v, 20), cum5=cum(v, 5),
                      cum10=cum(v, 10), amp=amp5(v),
-                     amt_ratio=(sum(v['amt'][-5:]) / 5) / (sum(v['amt'][-21:-1]) / 20),
+                     amt_ratio=(avg_recent / avg_hist) if avg_hist else 0.0,
                      share5=sh5, share20=sh20,
                      share_rise=(sh5 - sh20) / sh20 * 100 if sh20 else 0,
                      pos=pos(v), ma20=(v['close'][-1] / statistics.mean(v['close'][-20:]) - 1) * 100,
@@ -671,7 +768,6 @@ def stage_b(chain):
     for s in st.values():
         s['emotion'] = s['amp'] > avg_amp * CFG['amp_ratio'] and s['share_rise'] > CFG['share_rise']
 
-    ED = CFG['engine_days']
     key = f'cum{ED}'
     order = sorted(st.items(), key=lambda kv: -kv[1][key])
     n_up = sum(1 for s in st.values() if s[key] > 0)
