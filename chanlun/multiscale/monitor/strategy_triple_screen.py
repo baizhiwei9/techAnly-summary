@@ -21,25 +21,13 @@ def calc_ema(data, period):
 
 
 def calc_macd(closes, fast=5, slow=10, signal=20):
-    """计算MACD(20,10,5)"""
+    """计算MACD(20,10,5) — 统一走 techAnly 缠论库的 MACD 实现（保留旧接口对齐）。"""
     if len(closes) < slow + signal:
         return None, None, None
-
-    ema_fast = calc_ema(closes, fast)
-    ema_slow = calc_ema(closes, slow)
-
-    offset = slow - fast
-    dif = [ema_fast[i + offset] - ema_slow[i] for i in range(len(ema_slow))]
-
-    dea = calc_ema(dif, signal)
-
-    dea_offset = signal - 1
-    dif_aligned = dif[dea_offset:]
-    dea_aligned = dea
-
-    macd_hist = [(dif_aligned[i] - dea_aligned[i]) * 2 for i in range(len(dea_aligned))]
-
-    return dif_aligned, dea_aligned, macd_hist
+    from chanlun.fractal import chan_smc_index as _C
+    hist, dif, dea = _C.macd_hist(closes, fast=fast, slow=slow, signal=signal)
+    start = slow + signal - 2
+    return dif[start:].tolist(), dea[start:].tolist(), hist[start:].tolist()
 
 
 class TripleScreenStrategy:

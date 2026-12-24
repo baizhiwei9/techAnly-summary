@@ -12,10 +12,10 @@
   · 买卖点 = 笔由下转上（一类买点）、上涨笔中快线回踩不碰慢线（延续点）、
              背驰（MACD 面积衰减）或笔翻下（卖点）
 
-口径单源：`chanlun_backtest/vendor/chan_ma_trend_v2.py`（远程原文逐字节拷贝），
-库内直接加载，不再依赖外部仓库路径。上游更新时用
-`python -m chanlun_backtest.sync_vendor` 重新同步。
-查找顺序：$CHAN_MA_BIN → vendor/ → 同仓 bin/ → 合并目录 techAnly-summary/bin/。
+口径单源：`chanlun/ma/chan_ma_trend_v2.py`（仓库唯一均线版实现）。
+`chanlun_backtest/vendor/chan_ma_trend_v2.py` 仅保留为历史对比快照，
+不再作为运行实现；上游更新时用 `python -m chanlun_backtest.sync_vendor` 同步快照。
+查找顺序：$CHAN_MA_BIN → vendor/ → 同仓 chanlun/ma/ → 同仓 bin/。
 """
 from __future__ import annotations
 

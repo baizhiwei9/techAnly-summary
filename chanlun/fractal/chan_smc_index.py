@@ -7,16 +7,16 @@ import os, sys, json, socket, time
 from datetime import datetime
 
 def _repo_root(start):
-    """向上探测仓库根：同时含 bin/ 与 core/ 的那一层（2026-11-12 目录整理后可任意层级）。"""
+    """向上探测仓库根：含 chanlun/ 的那一层（兼容旧的 bin/ 布局）。"""
     d = os.path.dirname(os.path.abspath(start))
     for _ in range(6):
-        if os.path.isdir(os.path.join(d, "bin")) and os.path.isdir(os.path.join(d, "chanlun")):
+        if os.path.isdir(os.path.join(d, "chanlun")):
             return d
         nd = os.path.dirname(d)
         if nd == d:
             break
         d = nd
-    return os.path.dirname(os.path.dirname(os.path.abspath(start)))
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(start))))
 
 
 WS = os.environ.get("TECH_WS") or _repo_root(__file__)
@@ -26,6 +26,8 @@ for _sd in ("bin", "", "misc/core", "chanlun/fractal", "chanlun/ma", "chanlun/mu
             "chanlun/multiscale/vendor", "misc/engine", "misc", "wavelet", "smc",
             "misc/strategies", "misc/tools"):
     _p = os.path.join(WS, _sd)
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
 
 # 网络出口策略：默认 IPv4；东财行情族走 IPv6（2026-11-12 东财 K 线仅 IPv6 可达）
 # ⚠️ 必须放在 sys.path 建好之后，否则 import net_guard 会失败、退回一刀切禁 IPv6
@@ -35,7 +37,8 @@ try:
 except Exception:
     _orig_gai = socket.getaddrinfo
     socket.getaddrinfo = lambda *a, **k: [r for r in _orig_gai(*a, **k) if r[0] == socket.AF_INET]
-FEISHU_CHAT = os.environ.get("TECH_FEISHU_CHAT") or os.environ.get("CHAN_FEISHU_CHAT") or ""  # 留空=不发
+FEISHU_CHAT = (os.environ.get("TECH_FEISHU_CHAT") or os.environ.get("CHAN_FEISHU_CHAT")
+               or os.environ.get("FEISHU_CHAT_DM") or os.environ.get("FEISHU_CHAT_ID") or "")  # 留空=不发
 
 import numpy as np
 import pandas as pd
@@ -183,19 +186,18 @@ MACD_SLOW = int(os.environ.get("CHAN_MACD_SLOW", "20"))
 MACD_SIGNAL = int(os.environ.get("CHAN_MACD_SIGNAL", "5"))
 
 
-def macd_hist(close):
+def macd_hist(close, fast=None, slow=None, signal=None):
     """MACD：默认 (10, 20, 5) —— 缠论·分型版本机统一口径
 
-    缠论有两个流派，本机统一走**分型版**：
-      · 均线版   = MA10/20/40/80/160 + MACD 判背驰（不采用）
-      · 分型版   = 包含处理→顶底分型→笔→中枢 ZG/ZD→背驰（★本机唯一口径）
-    两者都只是「输入数据 → 缠论判断」的同一套流程，MACD 只服务于背驰判定。
+    唯一实现落在 structure_indicators.calc_macd（本仓库缠论结构指标同源），
+    这里只转发，避免两套 MACD 公式漂移。均线版/分型版共用同一 MACD。
     """
-    c = pd.Series(close).astype(float)
-    dif = (c.ewm(span=MACD_FAST, adjust=False).mean()
-           - c.ewm(span=MACD_SLOW, adjust=False).mean())
-    dea = dif.ewm(span=MACD_SIGNAL, adjust=False).mean()
-    return (2 * (dif - dea)).values, dif.values, dea.values
+    f = MACD_FAST if fast is None else int(fast)
+    s = MACD_SLOW if slow is None else int(slow)
+    sig = MACD_SIGNAL if signal is None else int(signal)
+    arr = np.asarray(close, dtype=float)
+    dif, dea, hist = LI.calc_macd(arr, fast=f, slow=s, signal=sig)
+    return hist, dif, dea
 
 
 def chan_read(bars, tag):
