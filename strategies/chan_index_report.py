@@ -29,76 +29,31 @@ socket.getaddrinfo = lambda *a, **k: [r for r in _o(*a, **k) if r[0] == socket.A
 
 import numpy as np
 import pandas as pd
-# ── MACD 口径：直接复用 chan_smc_index 的常量（10/20/5），勿硬编码 ──
-from chan_smc_index import MACD_FAST, MACD_SLOW, MACD_SIGNAL  # noqa: E402
+# ── 缠论核心统一走 chanlun.fractal.chan_smc_index（唯一口径）──
+from chanlun.fractal import chan_smc_index as _C  # noqa: E402
 
-# ─────────────────── 缠论核心（xq_industry 口径） ───────────────────
-def merge_bars(bars):
-    out = []
-    for h, l in bars:
-        if not out:
-            out.append([h, l]); continue
-        ph, pl = out[-1]
-        if (h <= ph and l >= pl) or (h >= ph and l <= pl):
-            up = len(out) < 2 or out[-1][0] >= out[-2][0]
-            if up:
-                out[-1] = [max(ph, h), max(pl, l)]
-            else:
-                out[-1] = [min(ph, h), min(pl, l)]
-        else:
-            out.append([h, l])
-    return out
-
-
-def fractals(mb):
-    fr = []
-    for i in range(1, len(mb) - 1):
-        a, b, c = mb[i - 1], mb[i], mb[i + 1]
-        if b[0] > a[0] and b[0] > c[0] and b[1] > a[1] and b[1] > c[1]:
-            fr.append((i, 1, b[0]))
-        elif b[0] < a[0] and b[0] < c[0] and b[1] < a[1] and b[1] < c[1]:
-            fr.append((i, -1, b[1]))
-    return fr
-
-
-def build_bi(mb):
-    """分型 → 笔（顶底交替 + 极值过滤 + 最小间隔3）"""
-    fr = fractals(mb)
-    bi = []
-    for idx, t, px in fr:
-        if not bi:
-            bi.append([t, px, idx])
-        elif bi[-1][0] == t:
-            if (t == 1 and px > bi[-1][1]) or (t == -1 and px < bi[-1][1]):
-                bi[-1] = [t, px, idx]
-        else:
-            if abs(idx - bi[-1][2]) >= 3:
-                bi.append([t, px, idx])
-    return bi
+MACD_FAST, MACD_SLOW, MACD_SIGNAL = _C.MACD_FAST, _C.MACD_SLOW, _C.MACD_SIGNAL
+merge_bars = _C.merge_bars
+fractals = _C.fractals
+build_bi = _C.build_bi
 
 
 def segs_from_bi(mb, bi):
-    """每笔 = dict(up, from, to, lo, hi, i0, i1)  mb 下标"""
-    segs = []
-    for k in range(len(bi) - 1):
-        a, b = bi[k], bi[k + 1]
-        segs.append({"up": b[0] == 1, "from": a[1], "to": b[1],
-                     "lo": min(a[1], b[1]), "hi": max(a[1], b[1]),
-                     "i0": a[2], "i1": b[2]})
-    return segs
+    return _C.segs_from_bi(bi, mb)
 
 
-def macd_series(close, f=MACD_FAST, s=MACD_SLOW, sig=MACD_SIGNAL):
-    """MACD 序列：默认 10/20/5（与 chan_smc_index 同口径），柱 = 2×(DIF-DEA)"""
-    c = pd.Series(close).astype(float)
-    dif = c.ewm(span=f, adjust=False).mean() - c.ewm(span=s, adjust=False).mean()
-    dea = dif.ewm(span=sig, adjust=False).mean()
-    return (dif.values, dea.values, (2 * (dif - dea)).values)
+def macd_series(close, f=None, s=None, sig=None):
+    """MACD 序列（10/20/5 统一口径，柱 = 2×(DIF-DEA)）。"""
+    hist, dif, dea = _C.macd_hist(close, fast=f, slow=s, signal=sig)
+    return dif, dea, hist
 
 
 def chan_full(bars, closes):
     """bars=[(h,l)] on merged timeline; closes = 原始序列对齐(按位置近似用 mb 长度)
     为保持与 xq_industry 一致，直接在 merged bars 上用 (h,l) 近似 close。"""
+    closes = np.asarray(closes, dtype=float)
+    if len(bars) != len(closes):
+        return {"ok": False, "reason": "K线与收盘价长度不一致"}
     mb = merge_bars(bars)
     if len(mb) < 12:
         return {"ok": False, "reason": "K线不足"}
@@ -106,35 +61,37 @@ def chan_full(bars, closes):
     if len(bi) < 4:
         return {"ok": False, "reason": "笔不足"}
     segs = segs_from_bi(mb, bi)
+    if not segs:
+        return {"ok": False, "reason": "笔不足"}
 
-    close_approx = np.array([(h + l) / 2 for h, l in mb], dtype=float)
-    dif, dea, hist = macd_series(close_approx)
+    dif, dea, hist = macd_series(closes)
 
-    # ── 中枢：从最近往前找第一组连续三笔重叠 ──
-    zs = None
-    zs_i = None
-    for i in range(len(segs) - 3, -1, -1):
-        w = segs[i:i + 3]
-        zg = min(x["hi"] for x in w)
-        zd = max(x["lo"] for x in w)
-        if zg > zd:
-            zs = (round(zd, 2), round(zg, 2))
-            zs_i = i
-            break
+    # ── 中枢：统一复用 canonical zhongshu_from_segs ──
+    zs_list = _C.zhongshu_from_segs(segs)
+    zs, zs_i, zs_end = None, None, None
+    if zs_list:
+        _z = zs_list[-1]
+        zs = (round(_z["zd"], 2), round(_z["zg"], 2))
+        zs_i, zs_end = _z["i"], _z["end"]
 
     last = segs[-1]
     d = "上升" if last["up"] else "下降"
-    cur = float(mb[-1][0])
+    cur = float(closes[-1])
 
     # ── 背驰（笔幅度 + MACD 力度） ──
     def amp(s):
         return abs(s["to"] - s["from"])
 
+    def _seg_range(s):
+        a, b = int(s.get("i0o", s["i0"])), int(s.get("i1o", s["i1"]))
+        return (a, b) if a <= b else (b, a)
+
     def macd_power(s, up):
-        a, b = max(0, s["i0"] - 1), min(len(hist) - 1, s["i1"])
+        a, b = _seg_range(s)
+        a, b = max(0, a), min(len(hist) - 1, b)
         if b <= a:
             return 0.0
-        seg = hist[a:b]
+        seg = hist[a:b + 1]
         return float(seg.max() if up else -seg.min())
 
     div_last = None
@@ -174,7 +131,8 @@ def chan_full(bars, closes):
                 break
     # 三买：向上离开中枢后回调不破 ZG
     if zs:
-        leaves = [k for k in range(zs_i + 3, len(segs) - 1)
+        zstart = max(zs_i + 3, zs_end)
+        leaves = [k for k in range(zstart, len(segs) - 1)
                   if segs[k]["up"] and segs[k]["hi"] > zs[1]]
         for k in leaves:
             r = segs[k + 1]

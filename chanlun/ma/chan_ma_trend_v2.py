@@ -68,6 +68,8 @@ for _sd in ("bin", "", "misc/core", "chanlun/fractal", "chanlun/ma", "chanlun/mu
             "chanlun/multiscale/vendor", "misc/engine", "misc", "wavelet", "smc",
             "misc/strategies", "misc/tools"):
     _p = os.path.join(WS, _sd)
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
 
 # 网络出口策略：默认 IPv4；东财行情族走 IPv6（2026-11-12 东财 K 线仅 IPv6 可达）
 # ⚠️ 必须放在 sys.path 建好之后，否则 import net_guard 会失败、退回一刀切禁 IPv6
@@ -115,14 +117,14 @@ LEVEL_TXT = {"day": "日线", "week": "周线", "60m": "60分钟"}
 
 # ───────────────────── 指标 ─────────────────────
 def add_ind(df: pd.DataFrame) -> pd.DataFrame:
+    from chanlun.multiscale.chanlun_backtest.structure_indicators import calc_macd
     d = df.copy()
     for n in MAS:
         d["ma%d" % n] = d["close"].rolling(n).mean()
-    ef = d["close"].ewm(span=MACD_F, adjust=False).mean()
-    es = d["close"].ewm(span=MACD_S, adjust=False).mean()
-    d["dif"] = ef - es
-    d["dea"] = d["dif"].ewm(span=MACD_SIG, adjust=False).mean()
-    d["hist"] = (d["dif"] - d["dea"]) * 2
+    dif, dea, hist = calc_macd(d["close"].values, fast=MACD_F, slow=MACD_S, signal=MACD_SIG)
+    d["dif"] = dif
+    d["dea"] = dea
+    d["hist"] = hist
     return d
 
 
