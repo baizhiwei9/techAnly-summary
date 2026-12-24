@@ -66,7 +66,10 @@ def _cache_ready(d8=None):
             and os.path.isfile(os.path.join(sr, 'metrics.json'))
             and os.path.isdir(hist)):
         return False
-    if len([f for f in os.listdir(hist) if f.endswith('.json')]) < 80:
+    try:
+        if len([f for f in os.listdir(hist) if f.endswith('.json')]) < 80:
+            return False
+    except OSError:
         return False
     chain_boards = {b for boards in CHAINS.values() for b in boards}
     return all(os.path.isfile(os.path.join(hist, b + '.json')) for b in chain_boards)
@@ -119,14 +122,18 @@ def ensure_sector_cache():
     fetch = _sector_script('fetch_sector_data.py')
     build = _sector_script('build_report.py')
     if fetch:
-        r = subprocess.run([sys.executable, fetch, dd],
-                           capture_output=True, text=True, timeout=1800)
-        print((r.stdout or '')[-800:], file=sys.stderr)
-        if r.returncode == 0 and build:
-            rb = subprocess.run([sys.executable, build, dd],
-                                capture_output=True, text=True, timeout=1200)
-            if rb.returncode != 0:
-                print((rb.stderr or rb.stdout or '')[-800:], file=sys.stderr)
+        try:
+            r = subprocess.run([sys.executable, fetch, dd],
+                               capture_output=True, text=True, timeout=1800)
+            print((r.stdout or '')[-800:], file=sys.stderr)
+            if r.returncode == 0 and build:
+                rb = subprocess.run([sys.executable, build, dd],
+                                    capture_output=True, text=True, timeout=1200)
+                if rb.returncode != 0:
+                    print((rb.stderr or rb.stdout or '')[-800:], file=sys.stderr)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f'[init] 补抓异常（继续检查缓存/回退）：{type(exc).__name__}: {exc}',
+                  file=sys.stderr)
     else:
         print('[init] 未找到 sector_rotation/fetch_sector_data.py，跳过补抓', file=sys.stderr)
 
@@ -906,6 +913,8 @@ def diff_signals(Bs, A):
     """与上次运行对比，输出信号变化"""
     cur = {}
     for B in Bs:
+        if B.get('data_gap') or not B.get('st'):
+            continue
         for b, sv in B['st'].items():
             for ref, tg in sv['tag'].items():
                 if tg and tg != '—' and not tg.startswith('🔧'):
@@ -947,6 +956,9 @@ def validate_calendar(Bs, A, days, prev_state=None):
         elif r['tag_a'] == '吸筹':
             out.append(f"   吸筹·{r['board']}：中军站稳MA20+额比>1→成立；缩量破20日低→失败")
     for B in Bs:
+        if B.get('data_gap') or not B.get('st'):
+            out.append(f"   ▸{B['chain']}：数据缺口，跳过验证（{B.get('data_gap') or '无可用历史'}）")
+            continue
         ue, de, st = B['up_eng'], B['dn_eng'], B['st']
         out.append(f"   ▸{B['chain']}")
         # 主涨侧验证
@@ -992,6 +1004,9 @@ def build_compact(A, Bs, days):
         L.append(f"{r['board']} {r['share']:.1f}% liq{r['amt_ratio']:.2f} {r['tag_a']}/{r['nature']}")
     L.append('【产业链·双发动机】')
     for B in Bs:
+        if B.get('data_gap') or not B.get('st'):
+            L.append(f"{B['chain']}：跳过（{B.get('data_gap') or '无可用历史'}）")
+            continue
         ue, de, st = B['up_eng'], B['dn_eng'], B['st']
         L.append(f"{B['chain']}：涨侧{ue} 跌侧{de}")
         bits = []
@@ -1054,6 +1069,10 @@ def build(chain_names=None, topn=10):
     L.append('')
     L.append('══ 三、产业链传导监控 ══')
     for B in Bs:
+        if B.get('data_gap') or not B.get('st'):
+            L.append('')
+            L.append(f"【{B['chain']}】跳过：{B.get('data_gap') or '无可用历史'}")
+            continue
         st, ue, de = B['st'], B['up_eng'], B['dn_eng']
         ck = 'cum%d' % B['eng_days']
         L.append('')
@@ -1104,6 +1123,9 @@ def build(chain_names=None, topn=10):
     L.append('短钱(隔日交易)：' + ('、'.join(shortp) if shortp else '无'))
     L.append('长钱(中线观察)：' + ('、'.join(longp) if longp else '无'))
     for B in Bs:
+        if B.get('data_gap') or not B.get('st'):
+            L.append(f"{B['chain']}：数据缺口，跳过四类池（{B.get('data_gap') or '无可用历史'}）")
+            continue
         ue, de = B['up_eng'], B['dn_eng']
         op = [b for b, s in B['st'].items() if '🟢' in s['tag'].get(de, '')]
         mi = [b for b, s in B['st'].items() if '🔴' in s['tag'].get(de, '')]
