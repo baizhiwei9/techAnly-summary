@@ -44,7 +44,7 @@ def segs_from_bi(mb, bi):
 
 def macd_series(close, f=None, s=None, sig=None):
     """MACD 序列（10/20/5 统一口径，柱 = 2×(DIF-DEA)）。"""
-    hist, dif, dea = _C.macd_hist(close)
+    hist, dif, dea = _C.macd_hist(close, fast=f, slow=s, signal=sig)
     return dif, dea, hist
 
 
