@@ -33,10 +33,15 @@ class MergedK:
 @dataclass
 class Fractal:
     idx: int; kind: str; price: float; kline_idx: int
+    # 分型被因果确认的原始K线索引：中心右侧合并K线被下一根合并K线锁定后，
+    # 即 merged[idx + 2].start_idx。旧实现用中心合并K线中点 kline_idx 作为
+    # 信号行，会在右邻尚未锁定（还可能被后续包含合并）时提前报点。
+    confirm_idx: int = -1
 
 @dataclass
 class BiEnd:
     idx: int; kind: str; price: float; kline_idx: int; merged_pos: int
+    confirm_idx: int = -1
 
 @dataclass
 class Zhongshu:
@@ -69,15 +74,24 @@ def merge_klines(highs, lows):
 
 # === 模块B: 分型检测 ===
 def find_fractals(merged):
+    """严格因果分型：只返回已经确认的分型。
+
+    分型中心 i 的右邻是合并K线 i+1；该右邻只有等到合并K线 i+2 出现后
+    才被锁定（否则后续原始K线仍可能因包含关系并入 i+1，使分型消失/移动）。
+    因此确认行是 merged[i + 2].start_idx；没有 i+2 的末尾分型直接丢弃。
+    """
     fractals = []
-    for i in range(1, len(merged) - 1):
+    for i in range(1, len(merged) - 2):
         p, c, n = merged[i-1], merged[i], merged[i+1]
+        confirm_idx = int(merged[i+2].start_idx)
         if c.high > p.high and c.high > n.high:
             fractals.append(Fractal(idx=i, kind='top', price=c.high,
-                                    kline_idx=(c.start_idx+c.end_idx)//2))
+                                    kline_idx=(c.start_idx+c.end_idx)//2,
+                                    confirm_idx=confirm_idx))
         elif c.low < p.low and c.low < n.low:
             fractals.append(Fractal(idx=i, kind='bot', price=c.low,
-                                    kline_idx=(c.start_idx+c.end_idx)//2))
+                                    kline_idx=(c.start_idx+c.end_idx)//2,
+                                    confirm_idx=confirm_idx))
     return fractals
 
 # === 模块C: 笔构建 ===
@@ -95,19 +109,22 @@ def build_bi(fractals):
             unique.append(f)
     fractals = unique
     ends = [BiEnd(idx=0, kind=fractals[0].kind, price=fractals[0].price,
-                  kline_idx=fractals[0].kline_idx, merged_pos=fractals[0].idx)]
+                  kline_idx=fractals[0].kline_idx, merged_pos=fractals[0].idx,
+                  confirm_idx=fractals[0].confirm_idx)]
     for f in fractals[1:]:
         last = ends[-1]
         if f.kind == last.kind:
             if (f.kind == 'top' and f.price > last.price) or \
                (f.kind == 'bot' and f.price < last.price):
-                last.price = f.price; last.kline_idx = f.kline_idx; last.merged_pos = f.idx
+                last.price = f.price; last.kline_idx = f.kline_idx
+                last.merged_pos = f.idx; last.confirm_idx = f.confirm_idx
             continue
         if abs(f.idx - last.merged_pos) < MIN_BI_GAP + 1: continue
         if (f.kind == 'top' and f.price <= last.price) or \
            (f.kind == 'bot' and f.price >= last.price): continue
         ends.append(BiEnd(idx=len(ends), kind=f.kind, price=f.price,
-                          kline_idx=f.kline_idx, merged_pos=f.idx))
+                          kline_idx=f.kline_idx, merged_pos=f.idx,
+                          confirm_idx=f.confirm_idx))
     return ends
 
 # === 模块E: 中枢 ===
