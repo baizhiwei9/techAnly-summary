@@ -34,7 +34,16 @@ SELL_NEAR = 10.0      # 卖点对称
 BREAK_TOL = 0.995     # 结构未破容差
 
 
+def _signal_row(e):
+    """与 v1 一致：优先取分型确认行，旧对象无 confirm_idx 时回退 kline_idx。"""
+    confirm = int(getattr(e, 'confirm_idx', -1))
+    return confirm if confirm >= 0 else int(e.kline_idx)
+
+
 def _find_bi_pos(bi_ends, kline_idx, kind):
+    for pos, e in enumerate(bi_ends):
+        if _signal_row(e) == kline_idx and e.kind == kind:
+            return pos
     for pos, e in enumerate(bi_ends):
         if e.kline_idx == kline_idx and e.kind == kind:
             return pos
@@ -62,7 +71,7 @@ def _remote_divergences(df):
             'up': b.kind == 'top',
             'from': float(a.price), 'to': float(b.price),
             'i0': int(a.merged_pos), 'i1': int(b.merged_pos),
-            'idx': int(b.kline_idx),
+            'idx': _signal_row(b),
         })
     if len(segs) < 3:
         return []
@@ -134,12 +143,12 @@ def _anchored_second_points(df, base_signals):
         if first is None:
             continue
         if kind == 'B1':
-            out.append({'idx': int(first.kline_idx), 'kind': 'B2',
+            out.append({'idx': _signal_row(first), 'kind': 'B2',
                         'level': float(first.price), 'age': None,
                         'zg': None, 'zd': None,
                         'why': '一买后首个不破一买低点的回踩'})
         else:
-            out.append({'idx': int(first.kline_idx), 'kind': 'S2',
+            out.append({'idx': _signal_row(first), 'kind': 'S2',
                         'level': float(first.price), 'age': None,
                         'zg': None, 'zd': None,
                         'why': '一卖后首个不破一卖高点的反抽'})
@@ -162,6 +171,7 @@ def _all_zhongshu_breaks(df, close, lows, highs, n):
             'lo': float(min(a.price, b.price)),
             'i0': int(a.kline_idx),
             'i1': int(b.kline_idx),
+            'i1_confirm': _signal_row(b),
         })
     ns = len(segs)
     if ns < 6:
@@ -184,7 +194,7 @@ def _all_zhongshu_breaks(df, close, lows, highs, n):
                 continue
             # 中枢递进：k_hi 已限制在下一中枢之前，无需逐段重算
             lvl = r['lo']
-            idx = r['i1']
+            idx = r['i1_confirm']
             age = n - 1 - idx
             key = ('B3', round(lvl, 3))
             if key in seen:
@@ -218,7 +228,7 @@ def _all_zhongshu_breaks(df, close, lows, highs, n):
                 continue
             # 中枢递进：k_hi 已限制在下一中枢之前
             lvl = r['hi']
-            idx = r['i1']
+            idx = r['i1_confirm']
             age = n - 1 - idx
             key = ('S3', round(lvl, 3))
             if key in seen:

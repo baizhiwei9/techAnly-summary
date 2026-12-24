@@ -109,7 +109,8 @@ def chan_snapshot(bars: pd.DataFrame, min_gap: Optional[int] = None) -> dict[str
     if fractals:
         f = fractals[-1]
         fractal_kind = f.kind
-        fractal_age = int(max(0, n - 1 - int(f.kline_idx)))
+        confirm_idx = int(getattr(f, "confirm_idx", -1))
+        fractal_age = int(max(0, n - 1 - (confirm_idx if confirm_idx >= 0 else int(f.kline_idx))))
 
     trend = "flat"
     if last_direction == "up":

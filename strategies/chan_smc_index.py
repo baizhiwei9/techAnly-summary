@@ -103,9 +103,14 @@ def merge_bars(bars):
     return out
 
 def fractals(mb):
-    """顶底分型（本地口径）：顶只看高点、底只看低点，左右各一根合并K线。"""
+    """顶底分型（本地口径）：顶只看高点、底只看低点，左右各一根合并K线。
+
+    只返回**已经确认**的分型：中心 i 的右邻 i+1 要等下一根合并K线 i+2
+    出现后才锁定（否则后续原始K线仍会因包含关系并入 i+1，使分型重绘）。
+    与 structure_indicators.find_fractals 的严格因果口径一致。
+    """
     fr = []
-    for i in range(1, len(mb) - 1):
+    for i in range(1, len(mb) - 2):
         a, b, c = mb[i-1], mb[i], mb[i+1]
         if b[0] > a[0] and b[0] > c[0]:
             fr.append((i, 1, b[0]))
@@ -362,7 +367,14 @@ def chan_read(bars, tag):
             if t in seen:
                 continue
             seen.add(t)
-            age = max(0, n_mb - idx)
+            # 分型在合并K线 idx 形成，但要等 idx+2 出现才确认；新鲜度从确认点算，
+            # 尚未确认的尾部端点不报（严格因果，不提前泄露分型）。
+            if idx + 2 > n_mb:
+                continue
+            age = max(0, n_mb - (idx + 2))
+            confirm_bar = (int(mb[idx + 1][2]) + 1) if idx + 1 < len(mb) else None
+            end_bar = (int(mb[idx][4] if is_buy else mb[idx][3])
+                       if 0 <= idx < len(mb) and len(mb[idx]) >= 5 else None)
             # ⚠️ 2026-11-08 大佬关键补充：
             # 「不一定要穿越，就几根几根K线内穿越，也可能表示多头排列就可以」
             # → 超过 maxage 的买点不能直接丢掉。只要**结构没被破坏**
@@ -375,7 +387,8 @@ def chan_read(bars, tag):
             res.append({"tag": t, "level": px, "age": age,
                         "active": abs(cur - px) / px * 100 <= NEAR,
                         "fresh": age <= maxage,
-                        "sustained": (age > maxage) and ok_struct})
+                        "sustained": (age > maxage) and ok_struct,
+                        "confirm_bar": confirm_bar, "end_bar": end_bar})
         return res
     out["sells"] = [(t, px) for t, px, _ in sells[-4:]]   # 兼容旧调用（chan_signal_monitor）
     out["buys"] = [(t, px) for t, px, _ in buys[-4:]]

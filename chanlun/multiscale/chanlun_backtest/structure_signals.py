@@ -6,10 +6,19 @@ B1/S1/B2/S2/B3/S3 六个买卖点
 import numpy as np
 from typing import List, Tuple
 
+
+def _signal_row(e) -> int:
+    """信号可被知道的原始K线行号：分型确认行；旧数据无 confirm_idx 时回退。"""
+    confirm = int(getattr(e, 'confirm_idx', -1))
+    return confirm if confirm >= 0 else int(e.kline_idx)
+
+
 def detect_structure_signals(df) -> List[Tuple[int, str, float, float]]:
     """
     扫描结构版买卖点信号
     返回: list of (idx, signal_type, stop_loss, structure_level)
+    idx 是**分型确认行**（confirm_idx），不是中心合并K线中点/端点本身，
+    确保信号只使用该行收盘后已经知道的信息。
 
     修正说明：
       - B3/S3 只与最近一个中枢比对，不再遍历所有历史中枢
@@ -33,6 +42,7 @@ def detect_structure_signals(df) -> List[Tuple[int, str, float, float]]:
     # === B1/S1 背驰 ===
     for i in range(2, len(bi_ends)):
         e0, e1, e2 = bi_ends[i-2], bi_ends[i-1], bi_ends[i]
+        sig_row = _signal_row(e2)
         s1s = min(e0.kline_idx, e1.kline_idx)
         s1e = max(e0.kline_idx, e1.kline_idx)
         s2s = min(e1.kline_idx, e2.kline_idx)
@@ -43,20 +53,20 @@ def detect_structure_signals(df) -> List[Tuple[int, str, float, float]]:
         area2 = np.sum(np.abs(bar[s2s:s2e+1]))
         if area1 == 0:
             continue
-        if e2.kline_idx in seen:
+        if sig_row in seen:
             continue
         if e2.kind == 'bot' and e0.kind == 'bot':
             seg1 = close[s1s:s1e+1]; seg2 = close[s2s:s2e+1]
             if len(seg2)>0 and len(seg1)>0:
                 if np.min(seg2) <= np.min(seg1) and area2 < area1*0.9:
-                    signals.append((e2.kline_idx, 'B1', e2.price, e0.price))
-                    seen.add(e2.kline_idx)
+                    signals.append((sig_row, 'B1', e2.price, e0.price))
+                    seen.add(sig_row)
         elif e2.kind == 'top' and e0.kind == 'top':
             seg1 = close[s1s:s1e+1]; seg2 = close[s2s:s2e+1]
             if len(seg2)>0 and len(seg1)>0:
                 if np.max(seg2) >= np.max(seg1) and area2 < area1*0.9:
-                    signals.append((e2.kline_idx, 'S1', e2.price, e0.price))
-                    seen.add(e2.kline_idx)
+                    signals.append((sig_row, 'S1', e2.price, e0.price))
+                    seen.add(sig_row)
     
     # === B2/S2 回调确认（锚定一买/一卖）===
     # 口径对齐 structure_signals_v2 / chan_read：
@@ -73,7 +83,7 @@ def detect_structure_signals(df) -> List[Tuple[int, str, float, float]]:
             continue
         want = 'bot' if kind == 'B1' else 'top'
         pos = next((k for k, e in enumerate(bi_ends)
-                    if e.kline_idx == idx and e.kind == want), None)
+                    if _signal_row(e) == idx and e.kind == want), None)
         if pos is None:
             continue
         for j in range(pos + 1, len(bi_ends)):
@@ -81,14 +91,16 @@ def detect_structure_signals(df) -> List[Tuple[int, str, float, float]]:
             if e.kind != want:
                 continue
             if kind == 'B1' and e.price > stop_loss:
-                if e.kline_idx not in seen:
-                    signals.append((e.kline_idx, 'B2', stop_loss, stop_loss))
-                    seen.add(e.kline_idx)
+                row = _signal_row(e)
+                if row not in seen:
+                    signals.append((row, 'B2', stop_loss, stop_loss))
+                    seen.add(row)
                 break
             if kind == 'S1' and e.price < stop_loss:
-                if e.kline_idx not in seen:
-                    signals.append((e.kline_idx, 'S2', stop_loss, stop_loss))
-                    seen.add(e.kline_idx)
+                row = _signal_row(e)
+                if row not in seen:
+                    signals.append((row, 'S2', stop_loss, stop_loss))
+                    seen.add(row)
                 break
     
     # === B3/S3 中枢突破回抽 ===
@@ -103,18 +115,20 @@ def detect_structure_signals(df) -> List[Tuple[int, str, float, float]]:
                 if e.kind == 'top' and e.price > zs.zg:
                     broke_up = True
                 elif e.kind == 'bot' and broke_up and e.price > zs.zg:
-                    if e.kline_idx not in seen:
-                        signals.append((e.kline_idx, 'B3', zs.zg, zs.zg))
-                        seen.add(e.kline_idx)
+                    row = _signal_row(e)
+                    if row not in seen:
+                        signals.append((row, 'B3', zs.zg, zs.zg))
+                        seen.add(row)
                     broke_up = False
             broke_down = False
             for e in post:
                 if e.kind == 'bot' and e.price < zs.zd:
                     broke_down = True
                 elif e.kind == 'top' and broke_down and e.price < zs.zd:
-                    if e.kline_idx not in seen:
-                        signals.append((e.kline_idx, 'S3', zs.zd, zs.zd))
-                        seen.add(e.kline_idx)
+                    row = _signal_row(e)
+                    if row not in seen:
+                        signals.append((row, 'S3', zs.zd, zs.zd))
+                        seen.add(row)
                     broke_down = False
     
     # 按时间排序
