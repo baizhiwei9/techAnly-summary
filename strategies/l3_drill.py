@@ -120,7 +120,9 @@ def log(*a):
 def load_sw():
     """{l2_name: {l3_name: [ts_code,...]}}"""
     if not os.path.exists(SW_MEMBER):
-        raise SystemExit("缺少 %s，先跑申万映射回补" % SW_MEMBER)
+        # 缺缓存是数据未就绪，不是进程级退出条件；调用方（wide_ind_report）
+        # 会在 except Exception 里降级跳过整个下钻，不能连带把主报告任务打挂。
+        raise RuntimeError("缺少 %s，先跑申万映射回补" % SW_MEMBER)
     raw = json.load(open(SW_MEMBER, encoding="utf-8"))
     out = defaultdict(lambda: defaultdict(list))
     for code, v in raw.items():
@@ -139,7 +141,8 @@ def load_panel():
        面板最后一日 < 今天 → 用 tushare `daily` 把缺口补上并写回。
     """
     if not os.path.exists(MKT_PANEL):
-        raise SystemExit("缺少 %s（bin/xsec_lmax.py 生成）" % MKT_PANEL)
+        # 同上：让调用方按普通异常降级，而不是把整条任务进程直接退出。
+        raise RuntimeError("缺少 %s（bin/xsec_lmax.py 生成）" % MKT_PANEL)
     d = pd.read_csv(MKT_PANEL, index_col=0)
     d.index = d.index.astype(str)
     d = d.sort_index()
