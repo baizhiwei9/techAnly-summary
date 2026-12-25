@@ -35,6 +35,28 @@ except ImportError:                          # 未安装 → 本脚本的板块/
     ak = None
 
 
+def _safe_eigvalsh(C):
+    """对称阵特征值（降序），数值不稳时逐级加 jitter，最后退到 eigvals。
+
+    eigvalsh 遇到非有限值/病态矩阵会直接 LinAlgError，而日报不应为此整份失败。
+    """
+    C = np.asarray(C, dtype=float)
+    if not np.isfinite(C).all():
+        C = np.nan_to_num(C, nan=0.0, posinf=0.0, neginf=0.0)
+        C = (C + C.T) / 2.0
+        np.fill_diagonal(C, 1.0)
+    try:
+        return np.linalg.eigvalsh(C)[::-1]
+    except np.linalg.LinAlgError:
+        jitter = 1e-9
+        for _ in range(6):
+            try:
+                return np.linalg.eigvalsh(C + jitter * np.eye(C.shape[0]))[::-1]
+            except np.linalg.LinAlgError:
+                jitter *= 10.0
+        return np.sort(np.real(np.linalg.eigvals(C)))[::-1]
+
+
 def _need_ak():
     """取 data_hub.ak 门面；未装 data_hub 时给明确报错，而不是 NoneType 崩。"""
     if ak is None:
@@ -348,6 +370,16 @@ def main():
         if not any(abs(corr.loc[c, k]) > CORR_THRESH for k in keep):
             keep.append(c)
     R = ret[keep]; C = R.corr().values
+    # 2026-12-25 修：概念序列里偶发 0 价/常数列 → log 收益出现 ±inf → corr() 带 NaN
+    # → eigvalsh(NaN 矩阵) 抛 LinAlgError("Eigenvalues did not converge")，整份日报 rc=1。
+    # 12-24 第 1 次尝试就是这么挂的（重试第 2 次才过）。这里统一清洗相关矩阵。
+    if not np.isfinite(C).all():
+        R = R.replace([np.inf, -np.inf], np.nan).dropna(how='any')
+        C = R.corr().values
+        if not np.isfinite(C).all():
+            C = np.nan_to_num(C, nan=0.0, posinf=0.0, neginf=0.0)
+            C = (C + C.T) / 2.0
+            np.fill_diagonal(C, 1.0)
     n = C.shape[0]
 
     # ═══ SPD 黎曼流形中层选因子（替代原 TDA 投影+动量综合强度分）═══
@@ -425,7 +457,8 @@ def main():
                         elif total_drift >= p75: drift_level = '高'
                         elif total_drift <= p25: drift_level = '低（结构安静）'
                         else: drift_level = '中等'
-        print(f'整体结构漂移 D(Log-Euclidean) = {total_drift:.4f}  近一年P{drift_pctile:.0f} | {drift_level}', flush=True)
+        _pctl = f'{drift_pctile:.0f}' if drift_pctile is not None else '—'
+        print(f'整体结构漂移 D(Log-Euclidean) = {total_drift:.4f}  近一年P{_pctl} | {drift_level}', flush=True)
     except Exception as e:
         print(f'[D 分位计算失败] {str(e)[:60]}', flush=True)
 
@@ -451,7 +484,7 @@ def main():
     top = w[w > 0].sort_values(ascending=False)
 
     # 拓扑指标（TDA 顶层市场状态，仓位控制不变）
-    eigvals = np.linalg.eigvalsh(C)[::-1]
+    eigvals = _safe_eigvalsh(C)
     ev = eigvals[::-1]; ev = ev[ev > 1e-10]
     b0 = int(np.sum(ev > 1.0))
     p = ev/ev.sum(); H = -np.sum(p*np.log(p+1e-12)); Hmax = np.log(n)
