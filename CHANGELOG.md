@@ -6,6 +6,19 @@
 > 历史条目**一条不丢**：techAnly 原有 30 条 + 从备份补回 3 条 = 共 **33 条**。
 > 仅当「时间 + 正文完全相同」且两边各存一份时才算重复（那是同一条记录）。
 
+## 2026-12-25
+
+### refactor(chan): 研究口径中枢/笔间隔构造收口为统一库正本
+
+| 文件 | 改动 |
+|---|---|
+| `chanlun/fractal/chan_zs_v3.py` | 新增：从 stock-dashboard `wide_ens_lib/chan_zs_t1` 抽离 `merge_bars/fractals/build_bi/segs_from_bi/pivot_series/segs_from_bi_seg/chan_states/pivots_v3/chan_v3`，保留 span/nomerge/seg 研究口径，无数据/路径依赖 |
+| `tests/test_chan_zs_v3.py` | 新增：列结构、span 变体、nomerge/段层/4笔中枢变体回归 |
+
+**为什么**：宽基 T+1 双轨预测与笔间隔敏感性分析仍在 stock-dashboard 里保留简化缠论构造实现；统一库只应有一份实现。纯计算函数上收后，stock-dashboard 只保留研究驱动和数据加载，通过 `tech_root` 解析后 import 正本。
+
+**不影响**：`chan_v3`/`chan_states` 研究口径（含 span=2/3/4/5、nomerge、need/seg）逐函数照搬；生产缠论结构仍走 `chan_core`/`chan_fractal`，未改。
+
 ## 2026-12-15
 
 ### fix(monitor): 缠论均线站稳判定下标错位 + algo_lib 适配器跨 K 线状态回放
