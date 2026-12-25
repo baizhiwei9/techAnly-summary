@@ -13,7 +13,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from .config import RECENT_BARS
+from .config import FRACTAL_MAX_STOP_PROGRESS, RECENT_BARS
 from .helpers import bars_to_frame, bars_to_indexed, fmt_num, last_bar_time, last_price
 from .types import AlgoSignal
 
@@ -211,7 +211,46 @@ def chanlun_fractal(bars, ctx):
 
     sigs = CF.analyze_symbol(bars, min_bars=50,
                              tf_id=ctx.get("timeframe", "15m"), use_gates=False)
-    recent = [s for s in (sigs or []) if int(s.get("age", 10 ** 6)) <= RECENT_BARS]
+
+    # 15m 不过级别闸门，但仍须满足两条当前有效条件：
+    # 1) MA20 同向：买点要求 MA20 向上、卖点要求 MA20 向下（走平/数据不足不认）；
+    # 2) 现价朝信号方向推进不超过止损距离的一半，避免追已走完的旧信号。
+    SG = _import_first(
+        "chanlun.multiscale.chanlun_backtest.signal_gates",
+        "chanlun_backtest.signal_gates",
+    )
+    slope = SG.ma20_slope(bars_to_frame(bars))
+    close = last_price(bars)
+    recent = []
+    for s in (sigs or []):
+        kind = str(s.get("kind", ""))
+        age = int(s.get("age", 10 ** 6))
+        if age > RECENT_BARS:
+            continue
+        if kind.startswith("B"):
+            if slope <= 0:
+                continue
+        elif kind.startswith("S"):
+            if slope >= 0:
+                continue
+        else:
+            continue
+        try:
+            sig_px = float(s.get("price"))
+            stop = float(s.get("stop_loss"))
+            if not (np.isfinite(sig_px) and np.isfinite(stop) and sig_px > 0):
+                continue
+            if kind.startswith("B"):
+                risk = sig_px - stop
+                progress = (close - sig_px) / risk if risk > 0 else float("inf")
+            else:
+                risk = stop - sig_px
+                progress = (sig_px - close) / risk if risk > 0 else float("inf")
+            if progress > FRACTAL_MAX_STOP_PROGRESS:
+                continue
+        except (TypeError, ValueError):
+            continue
+        recent.append(s)
     if not recent:
         return []
     s = recent[-1]

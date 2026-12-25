@@ -33,6 +33,10 @@ TIMEFRAME_15M = "15m"
 
 # 缠论分型：只认最近 N 根内出现的买卖点（N=16 根 ≈ 4 小时）。
 RECENT_BARS = int(os.environ.get("ALGO_RECENT_BARS", "16"))
+# 缠论分型 15m：现价朝信号方向的推进幅度不得超过止损距离的此比例，
+# 避免把已经走完的旧买/卖点继续当作当前信号（如 11 根前的旧二买）。
+FRACTAL_MAX_STOP_PROGRESS = float(
+    os.environ.get("ALGO_FRACTAL_MAX_STOP_PROGRESS", "0.5"))
 
 # 单品种全部算法允许的最长耗时（秒）；超时任务被丢弃，不阻塞整轮。
 TASK_TIMEOUT = float(os.environ.get("ALGO_TASK_TIMEOUT", "30"))

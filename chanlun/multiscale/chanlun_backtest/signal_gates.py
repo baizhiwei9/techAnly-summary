@@ -74,6 +74,12 @@ def _slope(ma, bars=MA20_SLOPE_BARS):
     return float((cur / prev - 1) * 100)
 
 
+def ma20_slope(df, bars=MA20_SLOPE_BARS):
+    """当前 MA20 斜率（%），与一买向上 / 一卖向下闸门同口径。"""
+    close = pd.to_numeric(df["close"], errors="coerce").to_numpy(dtype=float)
+    return _slope(_ma(close, 20), bars)
+
+
 def _gate(df, tf_id, kind, level, idx):
     """单条信号过闸门。返回 (accept, why)"""
     rule = LEVEL_RULES.get(tf_id)
@@ -124,7 +130,7 @@ def _gate(df, tf_id, kind, level, idx):
         if kind == "B1":
             mode = rule["b1_ma"]
             if mode == "slope":
-                slope = _slope(_ma(df["close"].values, 20))
+                slope = ma20_slope(df)
                 if slope <= 0:
                     return False, "MA20 未向上（斜率 %+.2f%%）" % slope
             elif mode == "golden":
@@ -150,7 +156,7 @@ def _gate(df, tf_id, kind, level, idx):
         if kind == "S1":
             mode = rule["b1_ma"]
             if mode == "slope":
-                slope = _slope(_ma(df["close"].values, 20))
+                slope = ma20_slope(df)
                 if slope >= 0:
                     return False, "MA20 未向下（斜率 %+.2f%%）" % slope
             elif mode == "golden":
