@@ -73,6 +73,11 @@ def test_strategies_entry_is_shim():
     assert mod.merge_bars is impl.merge_bars
 
 
+def test_chan_smc_index_exports_main_for_cli_shims():
+    from chanlun.fractal.chan_smc_index import main
+    assert callable(main)
+
+
 def test_macd_single_source_across_chan_modules():
     from chanlun.fractal.chan_smc_index import macd_hist
     from chanlun.multiscale.chanlun_backtest.structure_indicators import calc_macd
