@@ -84,3 +84,8 @@ def test_stale_sell_rejected_when_price_fell_over_half_risk(monkeypatch):
     # MA20 向下，但现价 176 已比卖点 180 低 4，止损距离仅 2 → 已推进 200%
     _patch_signal(monkeypatch, "S2", price=180.0, stop_loss=182.0, age=11)
     assert adapters.chanlun_fractal(_falling(), _ctx()) == []
+
+
+def test_empty_bars_return_empty_gracefully():
+    """空 K 线不能因 MA20 计算反而抛 KeyError；保持历史返回 [] 的行为。"""
+    assert adapters.chanlun_fractal([], _ctx()) == []

@@ -211,6 +211,11 @@ def chanlun_fractal(bars, ctx):
 
     sigs = CF.analyze_symbol(bars, min_bars=50,
                              tf_id=ctx.get("timeframe", "15m"), use_gates=False)
+    if not sigs:
+        return []
+    frame = bars_to_frame(bars)
+    if frame.empty or "close" not in frame.columns:
+        return []
 
     # 15m 不过级别闸门，但仍须满足两条当前有效条件：
     # 1) MA20 同向：买点要求 MA20 向上、卖点要求 MA20 向下（走平/数据不足不认）；
@@ -219,7 +224,7 @@ def chanlun_fractal(bars, ctx):
         "chanlun.multiscale.chanlun_backtest.signal_gates",
         "chanlun_backtest.signal_gates",
     )
-    slope = SG.ma20_slope(bars_to_frame(bars))
+    slope = SG.ma20_slope(frame)
     close = last_price(bars)
     recent = []
     for s in (sigs or []):
