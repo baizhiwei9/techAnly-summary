@@ -49,16 +49,16 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 def _repo_root(start):
-    """向上探测仓库根：同时含 bin/ 与 core/ 的那一层（2026-11-12 目录整理后可任意层级）。"""
+    """向上探测仓库根：含 chanlun/ 的那一层（兼容旧的 bin/ 布局）。"""
     d = os.path.dirname(os.path.abspath(start))
     for _ in range(6):
-        if os.path.isdir(os.path.join(d, "bin")) and os.path.isdir(os.path.join(d, "chanlun")):
+        if os.path.isdir(os.path.join(d, "chanlun")):
             return d
         nd = os.path.dirname(d)
         if nd == d:
             break
         d = nd
-    return os.path.dirname(os.path.dirname(os.path.abspath(start)))
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(start))))
 
 
 WS = os.environ.get("TECH_WS") or _repo_root(__file__)

@@ -1046,7 +1046,7 @@ def build_text(include_h1=True):
 
 
 
-if __name__ == "__main__":
+def main():
     # ⚠️ 2026-11-08 改：**默认不推送**，必须显式加 --push 才发
     #   原因：手工调试时（不带任何参数）会误推到飞书，大佬收到不需要的报告。
     #   原逻辑是「默认推、加 --no-push 才不推」，容易踩坑。
@@ -1063,3 +1063,8 @@ if __name__ == "__main__":
             print("[ERR] push:", str(e)[:150])
     else:
         print("[no-push] 默认不推送（需显式 --push）")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
