@@ -59,6 +59,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true", help="忽略交易时段（调试用）")
     ap.add_argument("--dry", action="store_true", help="只判断时段，不取数")
+    ap.add_argument("--no-notify", action="store_true",
+                    help="有新事件也不调用 smc_notify.flush()")
     a = ap.parse_args()
 
     now = datetime.now()
@@ -99,7 +101,7 @@ def main():
             print(f"  {it['name']} 异常: {str(e)[:100]}", flush=True)
     c.close()
     print(f"新事件 {new} 条", flush=True)
-    if new:
+    if new and not a.no_notify:
         import smc_notify
         smc_notify.flush()
 

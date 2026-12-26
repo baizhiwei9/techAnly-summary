@@ -54,9 +54,11 @@ def merge_inclusion(klines):
 
 def detect_pivots(merged):
     """严格顶/底分型：中间K线 high 与 low 同时最高/最低。
-    返回 [(idx, type, price)] type: 'top'/'bottom'"""
+    只产出已确认分型：中心 i 的右邻合并K线 i+1 要等 i+2 出现才锁定，
+    因此要求 i+2 < len(merged)（没有 i+2 的末尾分型丢弃），避免未确认尾部分型
+    进入笔归一后替换已确认端点。返回 [(idx, type, price)] type: 'top'/'bottom'"""
     pivots = []
-    for i in range(1, len(merged) - 1):
+    for i in range(1, len(merged) - 2):
         m, l, r = merged[i], merged[i - 1], merged[i + 1]
         if m['high'] > l['high'] and m['high'] > r['high'] and \
            m['low'] > l['low'] and m['low'] > r['low']:

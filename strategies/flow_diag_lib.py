@@ -922,7 +922,8 @@ def diff_signals(Bs, A):
         # 主跌侧排行也进状态，次日比对换防
         for i, (b, ed) in enumerate(B.get('dn_rank') or [], 1):
             cur[f"{B['chain']}|dnrank|{b}"] = f'第{i}抗跌({ed:.2f})'
-        cur[f"{B['chain']}|dnmed"] = f"{B.get('dn_med',0):.2f}"
+        if B.get('dn_med') is not None:
+            cur[f"{B['chain']}|dnmed"] = f"{B['dn_med']:.2f}"
     for r in A:
         cur[f"簇|{r['board']}"] = r['tag_a']
     prev = {}
