@@ -89,3 +89,23 @@ def test_stale_sell_rejected_when_price_fell_over_half_risk(monkeypatch):
 def test_empty_bars_return_empty_gracefully():
     """空 K 线不能因 MA20 计算反而抛 KeyError；保持历史返回 [] 的行为。"""
     assert adapters.chanlun_fractal([], _ctx()) == []
+
+
+def _ctx_tf(timeframe):
+    ctx = _ctx()
+    ctx["timeframe"] = timeframe
+    return ctx
+
+
+def test_1h_not_filtered_by_15m_ma20_rule(monkeypatch):
+    # MA20 向下（15m 规则下会拒绝买入），1h 走 use_gates=False 仍应放行
+    _patch_signal(monkeypatch, "B2", price=176.0, stop_loss=175.0)
+    out = adapters.chanlun_fractal(_falling(), _ctx_tf("1h"))
+    assert len(out) == 1 and out[0].direction == "多"
+
+
+def test_daily_not_filtered_by_15m_ma20_or_progress(monkeypatch):
+    # MA20 向下且现价已推进超过止损 50%，15m 规则下会拒绝，daily 不应套用
+    _patch_signal(monkeypatch, "B2", price=120.0, stop_loss=118.0, age=11)
+    out = adapters.chanlun_fractal(_falling(), _ctx_tf("daily"))
+    assert len(out) == 1 and out[0].direction == "多"

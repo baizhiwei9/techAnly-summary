@@ -173,7 +173,8 @@ def detect_signals(df, ends, macd_combo, confirm_map=None):
         sig = int(e['sig'])
         out.append({'行号': row, '确认行号': row, '端点行号': end_row,
                     '时间': str(df['time'].iloc[row]),
-                    '价格': round(float(df['close'].iloc[row]), 4),
+                    '价格': round(float(df['close'].iloc[end_row]), 4),
+                    '确认价': round(float(df['close'].iloc[row]), 4),
                     '方向': '买入' if sig == 1 else '卖出',
                     '类型': e['kind'], '说明': KIND_CN.get(e['kind'], e['kind'])})
     return out

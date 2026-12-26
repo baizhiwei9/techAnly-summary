@@ -25,6 +25,8 @@ from chanlun.multiscale.chanlun_backtest.structure_signals import (  # noqa: E40
     detect_structure_signals,
 )
 from chanlun.fractal import chan_smc_index as C  # noqa: E402
+from chanlun.fractal import chan_core as cc  # noqa: E402
+from chanlun.fractal import chan_fractal as cf  # noqa: E402
 
 
 def test_find_fractals_waits_for_right_lock():
@@ -42,6 +44,49 @@ def test_find_fractals_waits_for_right_lock():
         (1, "top", 12.0, int(m4[3].start_idx))
     ]
     assert fs[0].confirm_idx == 4
+
+
+def test_detect_pivots_drops_unconfirmed_tail():
+    merged = [
+        {"high": 10.0, "low": 5.0, "start_idx": 0, "end_idx": 0},
+        {"high": 12.0, "low": 8.0, "start_idx": 1, "end_idx": 1},
+        {"high": 11.0, "low": 7.0, "start_idx": 2, "end_idx": 2},
+    ]
+    # 只有 3 根合并K线时，中心 i=1 的右邻还没被 i+2 锁定 → 不产出顶分型
+    assert cc.detect_pivots(merged) == []
+    merged.append({"high": 13.0, "low": 9.0, "start_idx": 3, "end_idx": 3})
+    assert cc.detect_pivots(merged) == [(1, "top", 12.0)]
+
+
+def _walk(seed=66, n=140):
+    """随机游走 OHLC：截断到 62 根时出现 S1@确认行57（端点55）。"""
+    rng = np.random.default_rng(seed)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 0.012, n)))
+    high = close * (1 + np.abs(rng.normal(0, 0.004, n)))
+    low = close * (1 - np.abs(rng.normal(0, 0.004, n)))
+    return pd.DataFrame({
+        "time": pd.date_range("2024-01-01", periods=n),
+        "open": close, "high": high, "low": low, "close": close,
+    })
+
+
+def _early_signals(df, limit):
+    res = cf.analyze(df, level="day")
+    return {(s["确认行号"], s["方向"], s["类型"], s["端点行号"])
+            for s in res["交易机会"] if s["确认行号"] <= limit}
+
+
+def test_confirmed_signals_stable_when_tail_bar_added():
+    """截断到 N 与 N+1 根，确认行 ≤ N-5 的已确认信号集合必须一致。
+
+    旧 detect_pivots 会把第 63 根产生的未确认尾部分型纳入笔归一，替换已确认
+    端点，导致 S1@确认行57 消失；修复后该信号稳定保留。
+    """
+    df = _walk()
+    sigs_n = _early_signals(df.iloc[:62], 57)
+    sigs_n1 = _early_signals(df.iloc[:63], 57)
+    assert (57, "卖出", "S1", 55) in sigs_n
+    assert sigs_n == sigs_n1
 
 
 def test_structure_signals_emit_confirm_row():

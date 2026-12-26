@@ -63,6 +63,18 @@ def test_analyze_signals_are_confirmed_deduped_and_causal():
     assert all(s["确认行号"] == s["行号"] and s["确认行号"] > s["端点行号"] for s in sigs)
 
 
+def test_signal_price_is_endpoint_close_and_confirm_price_is_confirm_close():
+    df = _df()
+    res = cf.analyze(df, level="day", base="struct", backtest=False)
+    sigs = res["交易机会"]
+    assert sigs
+    for s in sigs:
+        end_row, confirm_row = s["端点行号"], s["确认行号"]
+        assert s["价格"] == round(float(df["close"].iloc[end_row]), 4)
+        assert s["确认价"] == round(float(df["close"].iloc[confirm_row]), 4)
+    assert any(s["价格"] != s["确认价"] for s in sigs)
+
+
 def test_strategies_entry_is_shim():
     path = ROOT / "strategies" / "chan_smc_index.py"
     spec = importlib.util.spec_from_file_location("strategies_chan_smc_index", str(path))
