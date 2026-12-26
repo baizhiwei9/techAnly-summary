@@ -21,7 +21,7 @@ except Exception:
 
 import json, os, sys, statistics, math, argparse, datetime
 
-WS = os.path.expanduser("~/.openclaw/workspace")
+WS = (os.environ.get("OPENCLAW_WORKSPACE") or os.path.expanduser("~/.openclaw/workspace")).rstrip("/")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # ⚠️ 2026-11-09：本文件是 flow_diag_lib.py 的早期副本，数据层已落后（会有
@@ -554,9 +554,11 @@ STATE = os.path.join(WS, 'memory/flow_diag_state.json')
 
 
 def diff_signals(Bs, A):
-    """与上次运行对比，输出信号变化"""
+    """与上次运行对比，输出信号变化（与 flow_diag_lib.diff_signals 保持一致）。"""
     cur = {}
     for B in Bs:
+        if B.get('data_gap') or not B.get('st'):
+            continue
         for b, sv in B['st'].items():
             for ref, tg in sv['tag'].items():
                 if tg and tg != '—' and not tg.startswith('🔧'):
@@ -564,7 +566,9 @@ def diff_signals(Bs, A):
         # 主跌侧排行也进状态，次日比对换防
         for i, (b, ed) in enumerate(B.get('dn_rank') or [], 1):
             cur[f"{B['chain']}|dnrank|{b}"] = f'第{i}抗跌({ed:.2f})'
-        cur[f"{B['chain']}|dnmed"] = f"{B.get('dn_med',0):.2f}"
+        # 2026-12-26 修（#98）：无下跌样本时 stage_b 会置 dn_med=None，不能直接格式化。
+        if B.get('dn_med') is not None:
+            cur[f"{B['chain']}|dnmed"] = f"{B['dn_med']:.2f}"
     for r in A:
         cur[f"簇|{r['board']}"] = r['tag_a']
     prev = {}
@@ -653,7 +657,9 @@ def build_compact(A, Bs, days):
         L.append('  判定 ' + (' ｜ '.join(bits) if bits else '全部正常跟动'))
         rk = B.get('dn_rank') or []
         if rk and len(rk) >= 2:
-            L.append(f"  跌侧传导 {rk[0][0]}(抗跌{rk[0][1]:.2f})→{rk[-1][0]}(跟跌{rk[-1][1]:.2f}) 中位{B['dn_med']:.2f}")
+            med = B.get('dn_med')
+            med_txt = f"{med:.2f}" if med is not None else '—'
+            L.append(f"  跌侧传导 {rk[0][0]}(抗跌{rk[0][1]:.2f})→{rk[-1][0]}(跟跌{rk[-1][1]:.2f}) 中位{med_txt}")
     L.append('【验证】' + days[0][4:6] + '/' + days[0][6:] + ' 看发动机延续+🟡🟢是否证伪')
     return '\n'.join(L)
 
@@ -727,7 +733,8 @@ def build(chain_names=None, topn=10):
             L.append(f"  ▸ 主跌侧跟跌排行（{de}基准；弹性小=抗跌，大=跌得一样凶）")
             L.append(f"    【最抗跌】{most_hold}({rk[0][1]:.2f})  →  【最跟跌】{most_drop}({rk[-1][1]:.2f})")
             L.append(f"    {'＞'.join(f'{b}{ed:.2f}' for b, ed in rk)}")
-            L.append(f"    中位弹性 {B['dn_med']:.2f}；<0.35 视为明显不跟")
+            med = B.get('dn_med')
+            L.append(f"    中位弹性 {f'{med:.2f}' if med is not None else '—'}；<0.35 视为明显不跟")
             # 传导终点：发动机能不能传到下游
             endb = [b for b, ed in rk if ed >= 0.8]
             if endb:
