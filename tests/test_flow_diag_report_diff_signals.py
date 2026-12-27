@@ -45,7 +45,7 @@ def test_report_compact_survives_none_dn_med(tmp_path, monkeypatch):
     mod = _load_report(monkeypatch, tmp_path)
     Bs = [{
         "chain": "AI算力链", "up_eng": "服务器", "dn_eng": "服务器",
-        "st": {}, "dn_rank": [("服务器", 0.1), ("光模块", 0.2)],
+        "st": {"服务器": {"tag": {}}}, "dn_rank": [("服务器", 0.1), ("光模块", 0.2)],
         "dn_med": None,
     }]
     text = mod.build_compact([], Bs, ["20261224", "20261225", "20261226"])

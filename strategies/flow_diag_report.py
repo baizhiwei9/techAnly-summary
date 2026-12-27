@@ -55,23 +55,25 @@ SR = os.path.join(WS, '.cache/sector_rotation', f'{DATE[:4]}-{DATE[4:6]}-{DATE[6
 HIST = os.path.join(SR, 'hist')
 
 
+def _set_cache_date(d8):
+    """切换当前报告使用的交易日与缓存目录。"""
+    global DATE, D8, SR, HIST
+    DATE = D8 = str(d8).replace('-', '')
+    SR = os.path.join(WS, '.cache/sector_rotation', f'{DATE[:4]}-{DATE[4:6]}-{DATE[6:]}')
+    HIST = os.path.join(SR, 'hist')
+
+
 def ensure_sector_cache():
-    """若当日 sector_rotation 缓存缺失，自动跑一次抓取（akshare，约 90 秒）"""
-    need = ['summary.json', 'metrics.json']
-    if all(os.path.exists(os.path.join(SR, f)) for f in need) and os.path.isdir(HIST):
-        n = len([f for f in os.listdir(HIST) if f.endswith('.json')])
-        if n >= 80:
-            return True
-    import subprocess
-    dd = f'{DATE[:4]}-{DATE[4:6]}-{DATE[6:]}'
-    print(f'[init] 缺少 {dd} 板块缓存，正在抓取…', file=sys.stderr)
-    r = subprocess.run([sys.executable, os.path.join(WS, 'scripts/sector_rotation/fetch_sector_data.py'), dd],
-                       capture_output=True, text=True, timeout=1800)
-    print((r.stdout or '')[-800:], file=sys.stderr)
-    rb = os.path.join(WS, 'scripts/sector_rotation/build_report.py')
-    if os.path.exists(rb):
-        subprocess.run([sys.executable, rb, dd], capture_output=True, text=True, timeout=1200)
-    return all(os.path.exists(os.path.join(SR, f)) for f in need)
+    """委托 flow_diag_lib：缓存完整性校验 + 补抓 + 最近完整交易日回退（#100）。"""
+    global DATE, D8, SR, HIST
+    _L.WS = WS
+    _L.DATE = _L.D8 = DATE
+    _L.SR, _L.HIST = SR, HIST
+    ok = _L.ensure_sector_cache()
+    # lib 回退到更早的完整交易日后，同步 report 的日期/路径
+    if (_L.DATE, _L.D8, _L.SR, _L.HIST) != (DATE, D8, SR, HIST):
+        DATE, D8, SR, HIST = _L.DATE, _L.D8, _L.SR, _L.HIST
+    return ok
 os.makedirs(CACHE, exist_ok=True)
 
 # 同花顺一级行业代码（.TI）
@@ -391,163 +393,9 @@ def _amt_streak(met, ds, b, n=5):
 
 # ---------------- B. 产业链传导 ----------------
 def stage_b(chain):
-    """产业链传导：双发动机（主涨侧 + 主跌侧）分别作基准
-
-    对每个环节同时算两套跟动：
-      vs 主涨侧 → 跟涨比 fu / 强度比 su / 超额 exu  → 不跟涨 = 🔴掉队 or 🟡蓄势
-      vs 主跌侧 → 跟跌比 fd / 强度比 sd / 超额 exd  → 不跟跌 = 🟢机会 / 🔴埋雷 / ⚪抱团
-    """
-    boards = [b for b in CHAINS[chain] if os.path.exists(os.path.join(HIST, b + '.json'))]
-    data = {b: load(b) for b in boards}
-    r = {b: rets(v) for b, v in data.items()}
-    t5 = sum(sum(v['amt'][-5:]) for v in data.values())
-    t20 = sum(sum(v['amt'][-20:]) for v in data.values())
-
-    st = {}
-    for b, v in data.items():
-        sh5 = sum(v['amt'][-5:]) / t5 * 100
-        sh20 = sum(v['amt'][-20:]) / t20 * 100
-        st[b] = dict(cum=cum(v, CFG['lookback']), cum20=cum(v, 20), cum5=cum(v, 5),
-                     cum10=cum(v, 10), amp=amp5(v),
-                     amt_ratio=(sum(v['amt'][-5:]) / 5) / (sum(v['amt'][-21:-1]) / 20),
-                     share5=sh5, share20=sh20,
-                     share_rise=(sh5 - sh20) / sh20 * 100 if sh20 else 0,
-                     pos=pos(v), ma20=(v['close'][-1] / statistics.mean(v['close'][-20:]) - 1) * 100,
-                     last=rets(v)[-1])
-
-    avg_amp = statistics.mean([s['amp'] for s in st.values()])
-    for s in st.values():
-        s['emotion'] = s['amp'] > avg_amp * CFG['amp_ratio'] and s['share_rise'] > CFG['share_rise']
-
-    ED = CFG['engine_days']
-    key = f'cum{ED}'
-    order = sorted(st.items(), key=lambda kv: -kv[1][key])
-    n_up = sum(1 for s in st.values() if s[key] > 0)
-    regime = '涨' if n_up * 2 > len(st) else '跌'
-    up_eng, dn_eng = order[0][0], order[-1][0]
-
-    # 规则2：情绪主导升级（只对当前 regime 的同向侧生效）
-    cands = [k for k, s in st.items() if s['emotion']]
-    if cands:
-        c = max(cands, key=lambda k: abs(st[k]['amp']))
-        if regime == '涨' and st[c][key] > 0 and abs(st[c][key]) >= abs(st[up_eng][key]) * 0.6:
-            up_eng = c
-        elif regime == '跌' and st[c][key] < 0 and abs(st[c][key]) >= abs(st[dn_eng][key]) * 0.6:
-            dn_eng = c
-
-    engine = up_eng if regime == '涨' else dn_eng
-
-    for b in data:
-        st[b].update(tag={}, beta={}, fu={}, fd={}, su={}, sd={}, exu={}, exd={})
-
-    def _pair(ref, direction):
-        rb = r[ref]
-        for b in data:
-            if b == ref:
-                continue
-            be, co = beta_corr(r[b][-CFG['beta_win']:], rb[-CFG['beta_win']:])
-            fu, fd, su, sd, eu, ed, nu, nd = follow(r[b], rb, CFG['min_move'])
-            st[b]['beta'][ref] = be
-            if direction == '涨':
-                st[b]['fu'][ref], st[b]['su'][ref], st[b]['exu'][ref] = fu, su, eu
-            else:
-                st[b]['fd'][ref], st[b]['sd'][ref], st[b]['exd'][ref] = fd, sd, ed
-
-    _pair(up_eng, '涨')
-    _pair(dn_eng, '跌')
-
-    # ---- 判定：不跟涨（弹性 su 为主，命中率 fu 为辅）----
-    for b, s in st.items():
-        if b == up_eng:
-            s['tag'][up_eng] = '🔧 主涨侧'
-            s['why_up'] = f'{ED}日累计第一({s[key]:+.1f}%)'
-            continue
-        fu = s['fu'].get(up_eng); eu = s['exu'].get(up_eng); be = s['beta'].get(up_eng, 1)
-        # 不跟涨：弹性 < ELAST 且 命中率 < 0.85（或弹性极低 <0.35）
-        nofollow = (eu is not None) and ((eu < CFG['elast'] and (fu is None or fu < 0.85)) or eu < 0.35)
-        if nofollow:
-            if s['amt_ratio'] < 1.0 and s['pos'] <= CFG['pos_hi']:
-                s['tag'][up_eng] = '🟡 蓄势'
-                s['why_up'] = f'弹性{eu:.2f}不跟涨+缩量(额比{s["amt_ratio"]:.2f})+位置{s["pos"]:.0f}%'
-            elif be < CFG['beta_low'] and s['share_rise'] < CFG['drop_share']:
-                s['tag'][up_eng] = '🔴 掉队'
-                s['why_up'] = f'弹性{eu:.2f}+β{be:.2f}低+额占比{s["share_rise"]:+.0f}%'
-            else:
-                s['tag'][up_eng] = '🔴 掉队'
-                s['why_up'] = f'弹性{eu:.2f}不跟涨+放量(额比{s["amt_ratio"]:.2f})'
-        else:
-            s['tag'][up_eng] = '—'
-            s['why_up'] = (f'正常跟涨 弹性{eu:.2f}/命中{fu:.0%}' if eu is not None else '无大波动样本')
-
-    # ---- 判定：不跟跌（弹性 sd 为主）----
-    for b, s in st.items():
-        if b == dn_eng:
-            s['tag'][dn_eng] = '🔧 主跌侧'
-            s['why_dn'] = f'{ED}日累计最差({s[key]:+.1f}%)'
-            continue
-        if b == up_eng:
-            # ⚠️ 2026-10-28 同步修复：主涨侧引擎不做「跌侧埋雷」判定
-            # （它是全链唯一逆势上涨的一环，「不跟跌」= 强势，不是存量抱团接不住）
-            s['tag'][dn_eng] = '🔧 主涨侧(不做跌侧判定)'
-            s['why_dn'] = f'主涨侧引擎（{ED}日{s[key]:+.1f}%），不跟跌=强势而非埋雷'
-            continue
-        fd = s['fd'].get(dn_eng); ed = s['exd'].get(dn_eng)
-        band = s.get('dn_band', '')
-        nofollow = (ed is not None) and ((ed < CFG['elast'] and (fd is None or fd < 0.85)) or ed < 0.35)
-        weak = (ed is not None) and band == '弱跟'
-        if nofollow:
-            if s['pos'] <= CFG['pos_lo'] and s['amt_ratio'] < 1.15:
-                s['tag'][dn_eng] = '🟢 机会'
-                s['why_dn'] = f'低位{s["pos"]:.0f}%+不跟跌(弹性{ed:.2f})+缩量'
-            elif s['pos'] >= CFG['pos_hi'] and s['amt_ratio'] >= 1.0:
-                s['tag'][dn_eng] = '🔴 埋雷'
-                s['why_dn'] = f'高位{s["pos"]:.0f}%+放量+不跟跌(弹性{ed:.2f})→补跌风险'
-            else:
-                s['tag'][dn_eng] = '⚪ 抱团'
-                s['why_dn'] = f'中位{s["pos"]:.0f}%+不跟跌(弹性{ed:.2f})存量抱团'
-        elif weak:
-            if s['pos'] <= CFG['pos_lo'] and s['amt_ratio'] < 1.0:
-                s['tag'][dn_eng] = '🟢 机会(弱)'
-                s['why_dn'] = f'低位{s["pos"]:.0f}%+弱跟(弹性{ed:.2f},第{s["dn_rank"]}/{s["dn_rank_n"]}抗跌)+缩量'
-            elif s['pos'] >= CFG['pos_hi']:
-                s['tag'][dn_eng] = '🔴 埋雷(弱)'
-                s['why_dn'] = f'高位{s["pos"]:.0f}%+弱跟(弹性{ed:.2f})→补跌风险'
-            else:
-                s['tag'][dn_eng] = '⚪ 抱团(弱)'
-                s['why_dn'] = f'中位{s["pos"]:.0f}%+弱跟(弹性{ed:.2f},第{s["dn_rank"]}/{s["dn_rank_n"]})'
-        else:
-            s['tag'][dn_eng] = '—'
-            s['why_dn'] = (f'正常跟跌 弹性{ed:.2f}/命中{fd:.0%}' if ed is not None else '无大波动样本')
-
-    # ---- 主跌侧跟跌排行（相对强弱）：跌的日子里谁最抗跌、谁跌最凶 ----
-    rank = []
-    for b, sv in st.items():
-        if b == dn_eng:
-            continue
-        ed = sv['exd'].get(dn_eng)
-        if ed is None:
-            continue
-        rank.append((b, ed, sv))
-    rank.sort(key=lambda x: x[1])           # 升序：弹性越小越抗跌，排最前
-    eds = [x[1] for x in rank]
-    med_ed = statistics.median(eds) if eds else None
-    for i, (b, ed, sv) in enumerate(rank):
-        sv['dn_rank'] = i + 1
-        sv['dn_rank_n'] = len(rank)
-        sv['dn_med'] = med_ed
-        if ed < 0.35:
-            sv['dn_band'] = '明显不跟'
-        elif med_ed is not None and ed < med_ed:
-            sv['dn_band'] = '弱跟'
-        else:
-            sv['dn_band'] = '正常/领跌'
-    # 传导终点 = 弹性最大（跌得最凶 = 主跌侧情绪的最下游承接者）
-    if rank:
-        st[rank[-1][0]]['dn_end'] = True
-
-    return dict(chain=chain, engine=engine, eng_dir=regime, up_eng=up_eng, dn_eng=dn_eng,
-                dn_rank=[(b, ed) for b, ed, _ in rank], dn_med=med_ed,
-                rule=f'{ED}日累计排序 + 情绪升级校验', avg_amp=avg_amp, st=st, eng_days=ED)
+    """产业链传导（#100）：委托 flow_diag_lib，同步逐板块坏文件/空数据容错与 data_gap 返回。"""
+    _L.HIST = HIST
+    return _L.stage_b(chain)
 
 
 STATE = os.path.join(WS, 'memory/flow_diag_state.json')
@@ -602,6 +450,9 @@ def validate_calendar(Bs, A, days, prev_state=None):
         elif r['tag_a'] == '吸筹':
             out.append(f"   吸筹·{r['board']}：中军站稳MA20+额比>1→成立；缩量破20日低→失败")
     for B in Bs:
+        if B.get('data_gap') or not B.get('st'):
+            out.append(f"   ▸{B['chain']}：数据缺口，跳过验证（{B.get('data_gap') or '无可用历史'}）")
+            continue
         ue, de, st = B['up_eng'], B['dn_eng'], B['st']
         out.append(f"   ▸{B['chain']}")
         # 主涨侧验证
@@ -647,6 +498,9 @@ def build_compact(A, Bs, days):
         L.append(f"{r['board']} {r['share']:.1f}% liq{r['amt_ratio']:.2f} {r['tag_a']}/{r['nature']}")
     L.append('【产业链·双发动机】')
     for B in Bs:
+        if B.get('data_gap') or not B.get('st'):
+            L.append(f"{B['chain']}：跳过（{B.get('data_gap') or '无可用历史'}）")
+            continue
         ue, de, st = B['up_eng'], B['dn_eng'], B['st']
         L.append(f"{B['chain']}：涨侧{ue} 跌侧{de}")
         bits = []
@@ -711,6 +565,10 @@ def build(chain_names=None, topn=10):
     L.append('')
     L.append('══ 三、产业链传导监控 ══')
     for B in Bs:
+        if B.get('data_gap') or not B.get('st'):
+            L.append('')
+            L.append(f"【{B['chain']}】跳过：{B.get('data_gap') or '无可用历史'}")
+            continue
         st, ue, de = B['st'], B['up_eng'], B['dn_eng']
         ck = 'cum%d' % B['eng_days']
         L.append('')
@@ -762,6 +620,9 @@ def build(chain_names=None, topn=10):
     L.append('短钱(隔日交易)：' + ('、'.join(shortp) if shortp else '无'))
     L.append('长钱(中线观察)：' + ('、'.join(longp) if longp else '无'))
     for B in Bs:
+        if B.get('data_gap') or not B.get('st'):
+            L.append(f"{B['chain']}：数据缺口，跳过四类池（{B.get('data_gap') or '无可用历史'}）")
+            continue
         ue, de = B['up_eng'], B['dn_eng']
         op = [b for b, s in B['st'].items() if '🟢' in s['tag'].get(de, '')]
         mi = [b for b, s in B['st'].items() if '🔴' in s['tag'].get(de, '')]
@@ -849,7 +710,9 @@ if __name__ == '__main__':
     ap.add_argument('--no-init', action='store_true')
     a = ap.parse_args()
     if not a.no_init:
-        ensure_sector_cache()
+        if not ensure_sector_cache():
+            print('[init] 找不到完整板块缓存，终止本次报告', file=sys.stderr)
+            sys.exit(1)
     txt, A, Bs, days = build(a.chain, a.topn)
     title = f'📊 行业资金 × 产业链传导 · {DATE[4:6]}/{DATE[6:]}'
     print(txt)
