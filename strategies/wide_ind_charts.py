@@ -9,13 +9,14 @@
    没有跌破，那你就不用加到子图里边。我只关心中枢有没有突破，有没有跌破这个」
 
 → **4 张图**：
-  ① `wide_week.png`  五大宽基 · 周线中枢（每个指数一个子图，只放有突破/跌破的）
+  ① `wide_week.png`  五大宽基 · 周线中枢（五大指数固定全画；中枢内的也画）
   ② `wide_day.png`   五大宽基 · 日线中枢
   ③ `ind_week.png`   两个实盘所属行业 · 周线中枢
   ④ `ind_day.png`    两个实盘所属行业 · 日线中枢
 
 每个子图：K线 + 笔 + 中枢黄框 + ZG/ZD 虚线 + 现价，标题写「名称 现价 状态（距 ZG/ZD x%）」
-只画中枢位置（⭐跌破 / 🌙突破）；**中枢内的标的不进图**（用户只关心中枢破没破）。
+只画中枢位置（⭐跌破 / 🌙突破）；2026-12-29 起**宽基图固定画全 5 个**（中枢内也画），
+行业图仍**中枢内的标的不进图**。
 
 用法（作为库）：
   import wide_ind_charts as WC
@@ -67,7 +68,8 @@ OUT_DIR = os.path.join(WS, ".cache/charts")
 os.makedirs(OUT_DIR, exist_ok=True)
 VER = "缠论·分型版"
 LV_TXT = {"day": "日线", "week": "周线"}
-POS_TXT = {"above": "【突破中枢】", "below": "【跌破中枢】"}   # 图里不用 emoji（字体缺字形会变方框）
+POS_TXT = {"above": "【突破中枢】", "below": "【跌破中枢】", "in": "【中枢内】"}   # 图里不用 emoji（字体缺字形会变方框）
+POS_COL = {"above": "#0b6e0b", "below": "#b30000", "in": "#555555"}
 # 月亮：☾（U+263E）wqy-microhei + DejaVu 都有字形；🌙(U+1F319) 会被渲染成方框
 Y1_MOON = "☾"
 
@@ -194,7 +196,7 @@ def _draw_one(ax, df, name, lv, close, extra=""):
     ax.set_title("%s  %.2f %s  %s%s%s%s" % (name, P, pct_txt, tag,
                                            "｜" if dist else "", dist, y1_txt),
                  fontsize=11.5, fontweight="bold", loc="left",
-                 color="#b30000" if zpos == "below" else "#0b6e0b")
+                 color=POS_COL.get(zpos, "#333333"))
     ax.set_xlim(-1, nview)
     ax.set_xticks([])
     ax.grid(True, ls=":", color="#e8e8e8", lw=0.6)
@@ -230,11 +232,13 @@ def _compose(items, lv, kind, title, out_path):
             ax.text(0.5, 0.5, "%s 画图失败：%s" % (name, str(e)[:40]),
                     ha="center", va="center")
             ax.set_axis_off()
-    fig.suptitle("%s ｜ 级别：%s ｜ 版本：%s ｜ 只画有中枢突破/跌破 或 可能一买(MA40↑) 的"
-                 % (title, LV_TXT.get(lv, lv), VER),
+    _rule = ("五大宽基固定画全 5 个（中枢内也画）" if kind == "wide"
+             else "只画有中枢突破/跌破 或 可能一买(MA40↑) 的")
+    fig.suptitle("%s ｜ 级别：%s ｜ 版本：%s ｜ %s"
+                 % (title, LV_TXT.get(lv, lv), VER, _rule),
                  fontsize=15, fontweight="bold", y=0.997)
     fig.text(0.5, 0.981,
-             "黄框=中枢　虚线=ZG/ZD　蓝线=笔　点线=现价　绿题=突破中枢　红题=跌破中枢　"
+             "黄框=中枢　虚线=ZG/ZD　蓝线=笔　点线=现价　绿题=突破中枢　红题=跌破中枢　灰题=中枢内　"
              "◯圈+月亮=可能一买（MA40↑）",
              ha="center", fontsize=10, color="#444444")
     fig.subplots_adjust(left=0.030 if ncol > 1 else 0.045, right=0.989,
@@ -262,10 +266,8 @@ def build(res, only_signal=True, tag="", kinds=("wide", "ind")):
             a = w.get(lv) or {}
             if not a.get("ok"):
                 continue
-            # 2026-10-26：除了突破/跌破，**可能一买（MA40↑）的也进图**（大佬要圈/月亮）
-            if only_signal and a.get("zpos") not in ("above", "below") \
-                    and not (a.get("prep") or {}).get("ok"):
-                continue
+            # 2026-12-29 大佬：五大宽基图固定画全 5 个（中枢内的也画，不能缺沪深300）
+            # 旧口径「中枢内不进图」只保留给行业图
             df = _bars_for("wide", wmap.get(w["name"]), lv)
             if df is None:
                 continue
