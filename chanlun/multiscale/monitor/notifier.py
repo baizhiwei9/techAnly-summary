@@ -10,6 +10,7 @@ import time
 import json
 import subprocess
 import os
+import uuid
 from datetime import datetime, timedelta
 
 # ===== 飞书 / lark-cli 配置（全部由环境变量注入，不要在代码里写死）=====
@@ -30,6 +31,18 @@ STRATEGY_CHAT_ROUTES = {
 # 限流控制：全局记录上次发送时间，确保消息间隔
 _last_send_time = 0
 _MIN_INTERVAL = 1.5  # 两条消息之间最少1.5秒
+
+# lark-cli API 调用：单次超时后按退避重试；重试复用同一 uuid 幂等去重
+_CLI_SEND_TIMEOUT = 30
+_CARD_SEND_ATTEMPTS = 3
+_TEXT_SEND_ATTEMPTS = 2
+_RETRY_BACKOFF = 2.0
+
+
+def _is_auth_error(message):
+    msg = str(message or "").lower()
+    return any(k in msg for k in (
+        'not_configured', 'token', 'auth', 'expired', 'credential', 'keychain'))
 
 
 # ============ 跨文件去重 ============
@@ -290,12 +303,14 @@ def _alert_send_failure(chat_id, title, error_detail):
 
 
 def send_to_chat(chat_id, title, content, header_prefix="【期货监控】", template="blue"):
+    """通过 lark-cli raw API 发送到指定群（chat_id），不经过 webhook。
+
+    发送前预检健康 → 自动修复 → 失败通知；卡片超时/瞬时错误按退避重试，
+    同一消息重试复用 uuid 防重复；卡片最终失败时降级文本（文本内部也重试）。
+    """
     if not chat_id:
         print("    未配置 chat_id，跳过群消息")
         return False
-    """通过 lark-cli raw API 发送到指定群（chat_id），不经过 webhook
-    增强: 发送前预检健康→自动修复→失败通知→修复后重试
-    """
     global _last_send_time
 
     # === 发送前预检 lark-cli 健康状态 ===
@@ -332,6 +347,7 @@ def send_to_chat(chat_id, title, content, header_prefix="【期货监控】", te
     }
 
     card_json = json.dumps(card, ensure_ascii=False)
+    message_uuid = uuid.uuid4().hex
     cmd = [
         'lark-cli', 'api', 'POST', '/open-apis/im/v1/messages',
         '--as', 'bot',
@@ -340,121 +356,132 @@ def send_to_chat(chat_id, title, content, header_prefix="【期货监控】", te
             'receive_id': chat_id,
             'msg_type': 'interactive',
             'content': card_json,
+            'uuid': message_uuid,
         }, ensure_ascii=False),
     ]
 
     last_error = ""
     repair_done = False
-    for attempt in range(3):
+    for attempt in range(_CARD_SEND_ATTEMPTS):
         elapsed = time.time() - _last_send_time
         if elapsed < _MIN_INTERVAL:
             time.sleep(_MIN_INTERVAL - elapsed)
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-            stdout = result.stdout.strip()
-            stderr = result.stderr.strip()
-
-            if not stdout:
-                err_detail = _cli_error_detail(stderr)
-                last_error = (f"API错误: {err_detail}" if err_detail
-                              else f"无响应(attempt {attempt+1}), rc={result.returncode}, stderr={stderr[:300]}")
-                _log_send_error("chat卡片发送", last_error)
-                if attempt == 0:
-                    # 首次失败: 检查是否认证问题，尝试修复后降级文本
-                    if not repair_done:
-                        health2 = _check_lark_cli_health()
-                        if health2 != "ok":
-                            success, detail = _auto_repair_lark_cli()
-                            repair_done = True
-                            if success:
-                                _notify_lark_cli_repaired(detail)
-                                # 修复成功，用新 token 重试卡片
-                                continue
-                            else:
-                                _notify_lark_cli_failure(last_error, True, False, detail)
-                    return _send_text_with_alert(chat_id, title, f"{full_title}\n\n{content_with_source}")
-                continue
-
-            try:
-                resp = json.loads(stdout)
-            except json.JSONDecodeError:
-                last_error = f"JSON解析失败: stdout={stdout[:300]}"
-                _log_send_error("chat卡片发送", last_error)
-                return _send_text_with_alert(chat_id, title, f"{full_title}\n\n{content_with_source}")
-
-            if resp.get('ok'):
-                print(f"    飞书(chat)通知发送成功")
-                _last_send_time = time.time()
-                return True
-            else:
-                err = resp.get('error', {}).get('message', str(resp))
-                last_error = f"API返回错误: {err}"
-                _log_send_error("chat卡片发送", last_error)
-
-                # 认证/配置类错误 → 尝试自动修复后重试
-                err_lower = err.lower()
-                is_auth_error = any(k in err_lower for k in
-                    ('not_configured', 'token', 'auth', 'expired', 'credential', 'keychain'))
-                if is_auth_error and not repair_done:
-                    print(f"    🔧 检测到认证错误，尝试自动修复...")
-                    success, detail = _auto_repair_lark_cli()
-                    repair_done = True
-                    if success:
-                        _notify_lark_cli_repaired(detail)
-                        continue  # 修复成功，重试卡片发送
-                    else:
-                        _notify_lark_cli_failure(last_error, True, False, detail)
-                        return _send_text_with_alert(chat_id, title, f"{full_title}\n\n{content_with_source}")
-
-                # 卡片格式问题 → 降级文本
-                if any(k in err_lower for k in ('card', 'format', 'markdown', 'lark_md', 'interactive')):
-                    return _send_text_with_alert(chat_id, title, f"{full_title}\n\n{content_with_source}")
-                return False
-
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=_CLI_SEND_TIMEOUT)
         except subprocess.TimeoutExpired:
-            last_error = f"超时30s(attempt {attempt+1})"
+            last_error = f"超时{_CLI_SEND_TIMEOUT}s(attempt {attempt+1})"
             _log_send_error("chat卡片发送", last_error)
-            if attempt == 0:
-                return _send_text_with_alert(chat_id, title, f"{full_title}\n\n{content_with_source}")
-            continue
+            if attempt + 1 < _CARD_SEND_ATTEMPTS:
+                time.sleep(_RETRY_BACKOFF * (attempt + 1))
+                continue
+            break
         except Exception as e:
             last_error = f"异常: {e}"
             _log_send_error("chat卡片发送", last_error)
             _notify_lark_cli_failure(last_error)
             return False
 
-    # 3次重试全部失败 → 通知 + 修复
-    print(f"    ❌ lark-cli 卡片发送 {3} 次重试全部失败: {last_error}")
-    if not repair_done:
+        stdout = result.stdout.strip()
+        stderr = result.stderr.strip()
+
+        if not stdout:
+            err_detail = _cli_error_detail(stderr)
+            last_error = (f"API错误: {err_detail}" if err_detail
+                          else f"无响应(attempt {attempt+1}), rc={result.returncode}, stderr={stderr[:300]}")
+            _log_send_error("chat卡片发送", last_error)
+            if _is_auth_error(err_detail) and not repair_done:
+                success, detail = _auto_repair_lark_cli()
+                repair_done = True
+                if success:
+                    _notify_lark_cli_repaired(detail)
+                    continue  # 修复成功，用新 token 重试卡片
+                _notify_lark_cli_failure(last_error, True, False, detail)
+                break
+            if attempt + 1 < _CARD_SEND_ATTEMPTS:
+                time.sleep(_RETRY_BACKOFF * (attempt + 1))
+                continue
+            break
+
+        try:
+            resp = json.loads(stdout)
+        except json.JSONDecodeError:
+            last_error = f"JSON解析失败: stdout={stdout[:300]}"
+            _log_send_error("chat卡片发送", last_error)
+            if attempt + 1 < _CARD_SEND_ATTEMPTS:
+                time.sleep(_RETRY_BACKOFF * (attempt + 1))
+                continue
+            break
+
+        if resp.get('ok'):
+            print(f"    飞书(chat)通知发送成功")
+            _last_send_time = time.time()
+            return True
+
+        err = resp.get('error', {}).get('message', str(resp))
+        last_error = f"API返回错误: {err}"
+        _log_send_error("chat卡片发送", last_error)
+
+        # 认证/配置类错误 → 尝试自动修复后重试
+        err_lower = err.lower()
+        if _is_auth_error(err_lower) and not repair_done:
+            print(f"    🔧 检测到认证错误，尝试自动修复...")
+            success, detail = _auto_repair_lark_cli()
+            repair_done = True
+            if success:
+                _notify_lark_cli_repaired(detail)
+                continue  # 修复成功，重试卡片发送
+            _notify_lark_cli_failure(last_error, True, False, detail)
+            break
+
+        # 卡片格式问题重试无意义 → 直接降级文本
+        if any(k in err_lower for k in ('card', 'format', 'markdown', 'lark_md', 'interactive')):
+            break
+
+        if attempt + 1 < _CARD_SEND_ATTEMPTS:
+            time.sleep(_RETRY_BACKOFF * (attempt + 1))
+            continue
+        break
+
+    # 卡片重试全部失败 → 仅认证类错误再尝试修复；超时等瞬时故障不清理 token 缓存
+    print(f"    ❌ lark-cli 卡片发送 {_CARD_SEND_ATTEMPTS} 次重试全部失败: {last_error}")
+    if not repair_done and _is_auth_error(last_error):
         success, detail = _auto_repair_lark_cli()
         repair_done = True
         if success:
             _notify_lark_cli_failure(last_error, True, True, detail)
         else:
             _notify_lark_cli_failure(last_error, True, False, detail)
-    else:
-        _notify_lark_cli_failure(last_error, True, False, "已尝试修复但仍失败")
-    # 最后尝试文本降级
-    return _send_text_with_alert(chat_id, title, f"{full_title}\n\n{content_with_source}")
+    # 最后尝试文本降级（内部带重试）
+    return _send_text_with_alert(
+        chat_id, title, f"{full_title}\n\n{content_with_source}", cause=last_error)
 
 
-def _send_text_with_alert(chat_id, title, text):
+def _send_text_with_alert(chat_id, title, text, cause=""):
     """发送纯文本到群，失败时通过 webhook 告警（确保不静默失败）"""
     result = send_text_to_chat(chat_id, text)
     if not result:
-        _notify_lark_cli_failure(f"文本降级发送也失败 (chat_id={chat_id}, title={title})")
+        detail = f"文本降级发送也失败 (chat_id={chat_id}, title={title})"
+        if cause:
+            detail += f"；此前卡片错误: {cause}"
+        _notify_lark_cli_failure(detail)
     return result
 
 
 def send_text_to_chat(chat_id, text):
+    """发送纯文本到指定群（内部使用，失败由调用方负责告警）。
+
+    超时/无响应/JSON 异常时退避重试一次，重试复用 uuid 防重复。
+    """
     if not chat_id:
         print("    未配置 chat_id，跳过文本消息")
         return False
-    """发送纯文本到指定群（内部使用，失败由调用方负责告警）"""
+    global _last_send_time
     # 截断过长文本（飞书text消息限制约4000字符）
     if len(text) > 3800:
         text = text[:3800] + "\n\n... (内容过长已截断)"
 
+    message_uuid = uuid.uuid4().hex
     cmd = [
         'lark-cli', 'api', 'POST', '/open-apis/im/v1/messages',
         '--as', 'bot',
@@ -463,38 +490,58 @@ def send_text_to_chat(chat_id, text):
             'receive_id': chat_id,
             'msg_type': 'text',
             'content': json.dumps({'text': text}, ensure_ascii=False),
+            'uuid': message_uuid,
         }, ensure_ascii=False),
     ]
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+
+    for attempt in range(_TEXT_SEND_ATTEMPTS):
+        elapsed = time.time() - _last_send_time
+        if elapsed < _MIN_INTERVAL:
+            time.sleep(_MIN_INTERVAL - elapsed)
+        try:
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=_CLI_SEND_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            _log_send_error(
+                "text发送", f"超时{_CLI_SEND_TIMEOUT}s(attempt {attempt+1})")
+            if attempt + 1 < _TEXT_SEND_ATTEMPTS:
+                time.sleep(_RETRY_BACKOFF * (attempt + 1))
+                continue
+            return False
+        except Exception as e:
+            _log_send_error("text发送", f"异常: {e}")
+            return False
+
         stdout = result.stdout.strip()
         stderr = result.stderr.strip()
 
         if not stdout:
             err_detail = _cli_error_detail(stderr)
             detail = (f"API错误: {err_detail}" if err_detail
-                      else f"无响应, rc={result.returncode}, stderr={stderr[:300]}")
+                      else f"无响应(attempt {attempt+1}), rc={result.returncode}, stderr={stderr[:300]}")
             _log_send_error("text发送", detail)
+            if attempt + 1 < _TEXT_SEND_ATTEMPTS:
+                time.sleep(_RETRY_BACKOFF * (attempt + 1))
+                continue
             return False
 
-        resp = json.loads(stdout)
+        try:
+            resp = json.loads(stdout)
+        except json.JSONDecodeError:
+            _log_send_error("text发送", f"JSON解析失败: stdout={stdout[:300]}")
+            if attempt + 1 < _TEXT_SEND_ATTEMPTS:
+                time.sleep(_RETRY_BACKOFF * (attempt + 1))
+                continue
+            return False
+
         if resp.get('ok'):
             print(f"    飞书(text)通知发送成功")
             _last_send_time = time.time()
             return True
-        else:
-            err_msg = resp.get('error', {}).get('message', str(resp))
-            _log_send_error("text发送", f"API错误: {err_msg}")
-            return False
-    except json.JSONDecodeError:
-        _log_send_error("text发送", f"JSON解析失败: stdout={result.stdout[:300]}")
+        err_msg = resp.get('error', {}).get('message', str(resp))
+        _log_send_error("text发送", f"API错误: {err_msg}")
         return False
-    except subprocess.TimeoutExpired:
-        _log_send_error("text发送", "超时30s")
-        return False
-    except Exception as e:
-        _log_send_error("text发送", f"异常: {e}")
-        return False
+    return False
 
 
 def send_by_strategy(strategy_name, title, content, header_prefix="【期货监控】"):
