@@ -6,18 +6,20 @@
 > 历史条目**一条不丢**：techAnly 原有 30 条 + 从备份补回 3 条 = 共 **33 条**。
 > 仅当「时间 + 正文完全相同」且两边各存一份时才算重复（那是同一条记录）。
 
-## 2026-12-25
+## 2026-12-29
 
-### refactor(chan): 研究口径中枢/笔间隔构造收口为统一库正本
+### fix(wide_ind): 五大宽基配图固定画全 5 个（中枢内的也画，修复缺沪深300）
 
 | 文件 | 改动 |
 |---|---|
-| `chanlun/fractal/chan_zs_v3.py` | 新增：从 stock-dashboard `wide_ens_lib/chan_zs_t1` 抽离 `merge_bars/fractals/build_bi/segs_from_bi/pivot_series/segs_from_bi_seg/chan_states/pivots_v3/chan_v3`，保留 span/nomerge/seg 研究口径，无数据/路径依赖 |
-| `tests/test_chan_zs_v3.py` | 新增：列结构、span 变体、nomerge/段层/4笔中枢变体回归 |
+| `strategies/wide_ind_charts.py` | `build()` 宽基循环不再按 `only_signal` 过滤中枢内指数（行业图保持原过滤）；`POS_TXT` 增加「【中枢内】」、标题颜色按 `above/below/in` 分色（中性灰）；`_compose` 标题规则按 kind 区分 |
+| `strategies/wide_ind_report.py` | 配图说明中宽基规则改为「五大宽基固定画全 5 个（中枢内的也画）」；行业规则不变 |
 
-**为什么**：宽基 T+1 双轨预测与笔间隔敏感性分析仍在 stock-dashboard 里保留简化缠论构造实现；统一库只应有一份实现。纯计算函数上收后，stock-dashboard 只保留研究驱动和数据加载，通过 `tech_root` 解析后 import 正本。
+**为什么**：2026-12-29 大佬反馈「宽基中枢监控的图怎么没有沪深300了」。检查：`res_20261229.json` 里沪深300 周线 `zpos=in`（中枢 3704.11~4025.30，收 3912.01），被旧口径「纯中枢内不进图」过滤掉；日线 `below` 所以日线图有。该过滤对「五大宽基」固定 5 个的长相不友好，改为宽基图固定全画（中性色显示中枢内），行业图仍只画突破/跌破/可能一买。
 
-**不影响**：`chan_v3`/`chan_states` 研究口径（含 span=2/3/4/5、nomerge、need/seg）逐函数照搬；生产缠论结构仍走 `chan_core`/`chan_fractal`，未改。
+**验证**：用当日缓存 `res_20261229.json` 重新 `WC.build(kinds=("wide",))` → 周线/日线均 5 子图（沪深300、中证500、中证1000、创业板指、科创50），OCR 确认周线含「沪深300 3912.01 【中枢内】」。
+
+**不影响**：报告文字表格、数据口径、中枢计算、行业图过滤与推送内容均未改。
 
 ## 2026-12-15
 

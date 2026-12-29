@@ -798,8 +798,11 @@ def build_report(res, part="ind"):
     B.append({"type": "hr"})
     B.append({"type": "md", "text": "**%s、配图说明**（%s）" % (_sec, _ct)})
     cst = chart_status(res, kinds=("wide",) if part == "wide" else ("ind",))
-    L.append("  规则：每个标的 1 个子图，**只画有中枢突破/跌破 或 可能一买(MA40↑) 的**；"
-             "纯中枢内的标的不进图")
+    if part == "wide":
+        L.append("  规则：五大宽基固定画全 5 个（中枢内的也画）；图里 ◯圈+月亮 = 可能一买(MA40↑)")
+    else:
+        L.append("  规则：每个标的 1 个子图，**只画有中枢突破/跌破 或 可能一买(MA40↑) 的**；"
+                 "纯中枢内的标的不进图")
     for it in cst:
         if it["ok"]:
             L.append("  ✅ %s ｜ %d 个子图：%s" % (
@@ -812,11 +815,14 @@ def build_report(res, part="ind"):
             L.append("  ⬜ %s ｜ **无图 = 该级别全部标的都还在中枢内**（无突破、无跌破）" % it["title"])
             B.append({"type": "md", "text": "⬜ **%s** ｜ 无图 = 该级别全部标的都还在中枢内" % it["title"]})
     _who = "宽基" if part == "wide" else "行业"
-    L.append("  （报告与 2 张配图一起发；图里 ◯圈+月亮 = 可能一买(MA40↑)；"
-             "哪张没图，就说明那个级别既没有%s破中枢、也没有一买预备）" % _who)
+    if part == "wide":
+        _nt = "报告与 2 张配图一起发；五大宽基固定画全 5 个（中枢内的也画）；图里 ◯圈+月亮 = 可能一买(MA40↑)"
+    else:
+        _nt = ("报告与 2 张配图一起发；图里 ◯圈+月亮 = 可能一买(MA40↑)；"
+               "哪张没图，就说明那个级别既没有%s破中枢、也没有一买预备" % _who)
+    L.append("  （%s）" % _nt)
     L.append("")
-    B.append({"type": "note", "text": "报告与 2 张配图一起发；图里 ◯圈+月亮 = 可能一买(MA40↑)；"
-                                       "哪张没图，就说明那个级别既没有%s破中枢、也没有一买预备" % _who})
+    B.append({"type": "note", "text": _nt})
 
     if res.get("errs"):
         L.append("⚠️ 数据缺口：%s" % "；".join(res["errs"][:5]))
