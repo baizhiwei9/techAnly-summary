@@ -35,13 +35,30 @@ MODE_TEXT = {"trend_up": ("#c62828", "上涨趋势"),
              "range": ("#5f5f5f", "盘整")}
 
 
-def build(target="中证500", level="day", n=400):
-    """装载数据并算均线版结构（level: day=日线 / h1=小时线60m，走 DataHub minute_bar）"""
-    tg = T.resolve(target)
-    if str(level).lower() in ("h1", "60", "60m", "hour"):
-        df = T.load_h1(tg, n=max(int(n or 400), 260))
+def build(target="中证500", level="day", n=400, df=None):
+    """装载数据并算均线版结构（level: day=日线 / h1=小时线60m，走 DataHub minute_bar）
+    df: 可选，直接传入一段 OHLCV 数据（列 date/dt, open, high, low, close, [vol/volume]），
+        传了就不再去取数（任意品种/任意数据源都能算）。
+    volume 可选：没传/全空时底部成交量那一栏不画。"""
+    if df is not None:
+        d = df.copy()
+        ren = {}
+        for c in d.columns:
+            lc = str(c).lower()
+            if lc in ("date", "Date"):
+                ren[c] = "dt"
+            elif lc in ("vol", "volume"):
+                ren[c] = "volume"
+        d = d.rename(columns=ren)
+        d["dt"] = pd.to_datetime(d["dt"])
+        df = d.sort_values("dt").reset_index(drop=True)
+        tg = {"disp": str(target)}
     else:
-        df = T.load_day(tg)
+        tg = T.resolve(target)
+        if str(level).lower() in ("h1", "60", "60m", "hour"):
+            df = T.load_h1(tg, n=max(int(n or 400), 260))
+        else:
+            df = T.load_day(tg)
     if df is None or len(df) < 170:
         raise SystemExit("[ERR] %s 数据不足（%s 根）" % (target, 0 if df is None else len(df)))
     dd = M.add_ind(df)
@@ -73,10 +90,17 @@ def draw(tg, df, dd, st, out, n_show=400):
     cols = [RED if (np.isfinite(prev_c[i]) and c[i] >= prev_c[i]) else GRN for i in range(nv)]
     last_pct = (c[-1] - prev_c[-1]) / prev_c[-1] * 100
 
-    fig = plt.figure(figsize=(18, 10.5), facecolor="white")
-    gs = fig.add_gridspec(2, 1, height_ratios=[5.6, 1.0], hspace=0.06)
-    ax = fig.add_subplot(gs[0])
-    axV = fig.add_subplot(gs[1], sharex=ax)
+    _v = pd.to_numeric(view["volume"], errors="coerce") if "volume" in view.columns else None
+    has_vol = bool(_v is not None and _v.notna().any() and (_v.fillna(0) > 0).any())
+    fig = plt.figure(figsize=(18, 10.5 if has_vol else 9.0), facecolor="white")
+    if has_vol:
+        gs = fig.add_gridspec(2, 1, height_ratios=[5.6, 1.0], hspace=0.06)
+        ax = fig.add_subplot(gs[0])
+        axV = fig.add_subplot(gs[1], sharex=ax)
+    else:
+        gs = fig.add_gridspec(1, 1)
+        ax = fig.add_subplot(gs[0])
+        axV = None
 
     # ── ① 走势类型底色带（最底层）──
     labeled = set()
@@ -101,26 +125,32 @@ def draw(tg, df, dd, st, out, n_show=400):
         y0, y1 = min(o[i], c[i]), max(o[i], c[i])
         ax.add_patch(Rectangle((i - bw / 2, y0), bw, max(y1 - y0, rng * 0.0008),
                                facecolor=cols[i], edgecolor=cols[i], lw=0.5, zorder=4))
-    axV.bar(x, view["volume"].values.astype(float), width=bw, color=cols, alpha=0.72)
+    if has_vol:
+        axV.bar(x, _v.values.astype(float), width=bw, color=cols, alpha=0.72)
 
-    # ── ③ 均线：MA10 / MA20 / MA160 ──
-    for nn, col, lw, ls, lab in ((10, "#ff9f43", 1.3, "-", "MA10"),
-                                 (20, "#2e86de", 1.6, "-", "MA20"),
-                                 (160, "#8e44ad", 1.8, "--", "MA160(大级别)")):
+    # ── ③ 均线：MA40（黄）/ MA160（紫）──
+    import matplotlib.patheffects as _pe
+    for nn, col, lw, ls, lab in ((40, "#eab308", 1.8, "-", "MA40"),
+                                 (160, "#a855f7", 1.8, "--", "MA160(大级别)")):
         key = "ma%d" % nn
         if key not in dd.columns:
             continue
         y = dd[key].values[start:]
         if np.all(~np.isfinite(y)):
             continue
-        ax.plot(np.arange(len(y)), y, color=col, lw=lw, ls=ls, alpha=0.85,
+        if nn == 40:  # 白底上白线要加暗描边才看得见
+            ax.plot(np.arange(len(y)), y, color="#334155", lw=lw + 2.4, ls=ls,
+                    alpha=0.6, zorder=4.6)
+        ax.plot(np.arange(len(y)), y, color=col, lw=lw, ls=ls, alpha=0.95,
                 label=lab, zorder=5)
         yv = y[-1] if len(y) else np.nan
         if np.isfinite(yv):
-            ax.annotate("%s %.2f" % (lab.split("(")[0], yv), xy=(nv - 0.5, yv),
-                        xytext=(7, 0), textcoords="offset points", va="center", ha="left",
-                        fontsize=8, color=col, fontweight="bold",
-                        annotation_clip=False, zorder=14)
+            an = ax.annotate("%s %.2f" % (lab.split("(")[0], yv), xy=(nv - 0.5, yv),
+                             xytext=(7, 0), textcoords="offset points", va="center", ha="left",
+                             fontsize=8, color=col, fontweight="bold",
+                             annotation_clip=False, zorder=14)
+            if nn == 40:
+                an.set_path_effects([_pe.withStroke(linewidth=2.4, foreground="#334155")])
 
     # ── ④ 中枢：线段连续三段重叠区 ──
     for zs in st.get("zs") or []:
@@ -131,16 +161,16 @@ def draw(tg, df, dd, st, out, n_show=400):
         if x1 <= x0:
             continue
         ax.add_patch(Rectangle((x0, zs["zd"]), x1 - x0, zs["zg"] - zs["zd"],
-                               facecolor="#ffd24d", alpha=0.28,
-                               edgecolor="#c07800", lw=2.0, zorder=6))
-        ax.hlines([zs["zg"], zs["zd"]], x0, x1, colors="#c07800",
-                  lw=1.3, ls="--", alpha=0.9, zorder=7)
+                               facecolor="#ffffff", alpha=0.45,
+                               edgecolor="#475569", lw=2.2, zorder=6))
+        ax.hlines([zs["zg"], zs["zd"]], x0, x1, colors="#475569",
+                  lw=1.4, ls="--", alpha=0.9, zorder=7)
         if (x1 - x0) > nv * 0.05:
             ax.text((x0 + x1) / 2, zs["zg"], "中枢 %.0f~%.0f" % (zs["zd"], zs["zg"]),
-                    fontsize=8, color="#8b6508", ha="center", va="bottom",
+                    fontsize=10, color="#334155", ha="center", va="bottom",
                     fontweight="bold", zorder=12,
-                    bbox=dict(boxstyle="round,pad=0.15", fc="white",
-                              ec="#b8860b", lw=0.6, alpha=0.9))
+                    bbox=dict(boxstyle="round,pad=0.18", fc="white",
+                              ec="#94a3b8", lw=0.9, alpha=0.95))
 
     # ── ⑤ 线段（粗深蓝，主结构）──
     sx, sy = [], []
@@ -177,15 +207,16 @@ def draw(tg, df, dd, st, out, n_show=400):
             bx.append(xi)
             by.append(p["px"])
     if len(bx) >= 2:
-        ax.plot(bx, by, color="#e8955a", lw=1.6, alpha=0.95, zorder=7,
+        ax.plot(bx, by, color="#334155", lw=4.2, alpha=0.45, zorder=7.6)
+        ax.plot(bx, by, color="#ffffff", lw=2.4, alpha=1.0, zorder=8,
                 label="笔 = MA5/10 双穿 MA20")
         bp = st["bi"][-1]
         if bp.get("live") and bx[-1] < nv - 1:
-            ax.plot([bx[-1], nv - 1], [by[-1], float(c[-1])], color="#e8955a",
-                    lw=1.2, ls="--", alpha=0.75, zorder=7)
+            ax.plot([bx[-1], nv - 1], [by[-1], float(c[-1])], color="#ffffff",
+                    lw=1.8, ls="--", alpha=0.95, zorder=8)
         for i in range(len(bx)):
-            ax.scatter([bx[i]], [by[i]], s=26, marker="o", color="#e8955a",
-                       edgecolor="white", lw=0.7, zorder=8)
+            ax.scatter([bx[i]], [by[i]], s=36, marker="o", color="#ffffff",
+                       edgecolor="#334155", lw=0.9, zorder=9)
 
     # ── ⑦ 角标：可交易性 / 当前走势 / 当前位置 ──
     tr = M.verdict(dd)
@@ -250,9 +281,11 @@ def draw(tg, df, dd, st, out, n_show=400):
     ax.grid(True, ls=":", color="#cccccc", alpha=0.55)
     ax.legend(loc="lower right", fontsize=9, framealpha=0.93, ncol=2)
     ax.set_xlim(-1.5, nv + 12)
-    axV.set_ylabel("成交量", fontsize=9)
-    axV.grid(True, ls=":", color="#cccccc", alpha=0.5)
-    for a in (ax, axV):
+    _xax = axV if has_vol else ax
+    if has_vol:
+        axV.set_ylabel("成交量", fontsize=9)
+        axV.grid(True, ls=":", color="#cccccc", alpha=0.5)
+    for a in ([ax, axV] if has_vol else [ax]):
         a.tick_params(labelsize=8.5)
 
     # x 轴日期刻度（日线 YYYY-MM-DD；小时线 MM-DD HH:MM）
@@ -260,12 +293,13 @@ def draw(tg, df, dd, st, out, n_show=400):
     idxs = list(range(0, nv, step))
     if dts is not None:
         dates = dts.dt.strftime("%m-%d %H:%M" if intraday else "%Y-%m-%d").values
-        axV.set_xticks(idxs)
-        axV.set_xticklabels([dates[i] for i in idxs],
-                            rotation=30 if intraday else 0, fontsize=8.5)
-        plt.setp(ax.get_xticklabels(), visible=False)
+        _xax.set_xticks(idxs)
+        _xax.set_xticklabels([dates[i] for i in idxs],
+                             rotation=30 if intraday else 0, fontsize=8.5)
+        if has_vol:
+            plt.setp(ax.get_xticklabels(), visible=False)
     else:
-        axV.set_xlabel("K 线序号")
+        _xax.set_xlabel("K 线序号")
 
     fig.savefig(out, dpi=135, bbox_inches="tight", facecolor="white")
     plt.close(fig)
@@ -279,10 +313,18 @@ def main():
                     help="day=日线 / h1=小时线60m（走 DataHub minute_bar）")
     ap.add_argument("--n", type=int, default=400, help="图上显示最近多少根（判定用全量）")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--csv", default=None,
+                    help="直接读本地 CSV（需含 date,open,high,low,close[,vol] 列）出图，不走取数")
+    ap.add_argument("--name", default=None, help="配合 --csv：图上显示的品种名")
     ap.add_argument("--push", action="store_true", help="推 QQ + 飞书")
     a = ap.parse_args()
 
-    tg, df, dd, st = build(a.target, a.level, a.n)
+    if a.csv:
+        df = pd.read_csv(a.csv)
+        tg, df, dd, st = build(a.name or os.path.splitext(os.path.basename(a.csv))[0],
+                              "day", a.n, df=df)
+    else:
+        tg, df, dd, st = build(a.target, a.level, a.n)
     os.makedirs(OUT_DIR, exist_ok=True)
     d8 = pd.Timestamp.now().strftime("%Y%m%d")
     name = tg.get("disp") or tg.get("name") if isinstance(tg, dict) else str(tg)
