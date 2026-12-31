@@ -87,7 +87,8 @@ SELL_STYLE = {"一卖": ("v", "#8b0000", 260), "二卖": ("v", "#d73027", 200),
 # ─────────── 画图 ───────────
 def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
     """df: 可选，直接传入一段 OHLCV 数据（列 date/dt/Date, open, high, low, close, [volume]），
-    传了就不再去取数（任意品种/任意数据源都能画）。"""
+    传了就不再去取数（任意品种/任意数据源都能画）。
+    volume 可选：没传/全空时整栏成交量不画（panel 自动重排）。"""
     import mplfinance as mpf  # 惰性导入：只有单图模式才依赖 mplfinance
     if df is not None:
         d = df.copy()
@@ -99,8 +100,6 @@ def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
             elif lc in ("vol", "volume"):
                 ren[c] = "volume"
         d = d.rename(columns=ren)
-        if "volume" not in d.columns:
-            d["volume"] = 0.0
         d["Date"] = pd.to_datetime(d["Date"])
         df = d.sort_values("Date").reset_index(drop=True)
         level = "day"
@@ -121,18 +120,21 @@ def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
                               cache=True, cache_ttl_min=10)
             if df is not None:
                 df = df.rename(columns={"day": "Date"})
-                if "volume" not in df.columns:
-                    df["volume"] = 0.0
     else:
         df = C.fetch_daily(dict((x[0], x[1]) for x in C.IDX)[name])
         if df is not None:
             df = df.rename(columns={"dt": "Date"})
-            if "volume" not in df.columns:
-                df["volume"] = df.get("vol", 0.0)
+            if "volume" not in df.columns and "vol" in df.columns:
+                df["volume"] = df["vol"]
     if df is None or len(df) < 60:
         raise RuntimeError("%s 数据不足" % name)
 
-    df = df[["Date", "open", "high", "low", "close", "volume"]].copy()
+    cols = ["Date", "open", "high", "low", "close"]
+    if "volume" in df.columns:
+        cols.append("volume")
+    df = df[cols].copy()
+    _vol = pd.to_numeric(df["volume"], errors="coerce") if "volume" in df.columns else None
+    has_vol = bool(_vol is not None and _vol.notna().any() and (_vol.fillna(0) > 0).any())
     df["Date"] = pd.to_datetime(df["Date"])
     df = df.sort_values("Date").reset_index(drop=True)
     # 图上只画最近 n 根，但**缠论用全量K线算**（不然笔/中枢会变），再按索引裁切
@@ -162,10 +164,11 @@ def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
     macd_df = pd.DataFrame({"DIF": dif.values[start:], "DEA": dea.values[start:],
                             "HIST": hist.values[start:]}, index=view.index)
 
+    macd_panel = 2 if has_vol else 1
     aps = [
-        mpf.make_addplot(macd_df["DIF"], panel=2, color="#e67e22", width=0.9, ylabel="MACD"),
-        mpf.make_addplot(macd_df["DEA"], panel=2, color="#2980b9", width=0.9),
-        mpf.make_addplot(macd_df["HIST"], panel=2, type="bar", color="#95a5a6", alpha=0.55),
+        mpf.make_addplot(macd_df["DIF"], panel=macd_panel, color="#e67e22", width=0.9, ylabel="MACD"),
+        mpf.make_addplot(macd_df["DEA"], panel=macd_panel, color="#2980b9", width=0.9),
+        mpf.make_addplot(macd_df["HIST"], panel=macd_panel, type="bar", color="#95a5a6", alpha=0.55),
     ]
 
     mc = mpf.make_marketcolors(up="#d62728", down="#2ca02c", edge="inherit",
@@ -174,10 +177,18 @@ def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
                                rc={"font.sans-serif": matplotlib.rcParams["font.sans-serif"],
                                    "axes.unicode_minus": False},
                                gridstyle=":", gridcolor="#dddddd")
+    if has_vol and show_macd:
+        _pr = (6, 1.6, 3)
+    elif has_vol and not show_macd:
+        _pr = (6, 2)
+    elif not has_vol and show_macd:
+        _pr = (6, 3)
+    else:
+        _pr = (6,)
     fig, axlist = mpf.plot(
         view, type="candle", style=style,
-        volume=True, addplot=aps if show_macd else None,
-        panel_ratios=(6, 1.6, 3) if show_macd else (6, 2),
+        volume=has_vol, addplot=aps if show_macd else None,
+        panel_ratios=_pr,
         figsize=(16, 10), returnfig=True, xrotation=0,
         title="",
     )
@@ -191,13 +202,13 @@ def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
             seg_x.append(x)
             seg_y.append(p["price"])
     if len(seg_x) >= 2:
-        ax.plot(seg_x, seg_y, color="#1f4e79", lw=1.5, zorder=6, label="笔")
+        ax.plot(seg_x, seg_y, color="#0b3d91", lw=2.6, zorder=6, label="笔", solid_capstyle="round")
 
     # 分型端点
     for p in geo["bi"]:
         x = vx(p["orig"])
         if -1 <= x <= nview:
-            ax.scatter([x], [p["price"]], s=26, zorder=7,
+            ax.scatter([x], [p["price"]], s=46, zorder=7,
                        color=("#d62728" if p["type"] == 1 else "#2ca02c"),
                        marker=("v" if p["type"] == 1 else "^"))
 
@@ -207,16 +218,17 @@ def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
         x0 = max(x0, -0.5)
         if x1 >= -1:
             ax.add_patch(Rectangle((x0, zs[0]), x1 - x0, zs[1] - zs[0],
-                                   facecolor="#ffd24d", alpha=0.22,
-                                   edgecolor="#b8860b", lw=1.4, zorder=3))
-            ax.axhline(zs[1], color="#b8860b", lw=0.9, ls="--", alpha=0.75, zorder=4)
-            ax.axhline(zs[0], color="#b8860b", lw=0.9, ls="--", alpha=0.75, zorder=4)
+                                   facecolor="#ffc933", alpha=0.32,
+                                   edgecolor="#b8860b", lw=2.4, zorder=3))
+            ax.axhline(zs[1], color="#b8860b", lw=1.4, ls="--", alpha=0.9, zorder=4)
+            ax.axhline(zs[0], color="#b8860b", lw=1.4, ls="--", alpha=0.9, zorder=4)
             ax.text(max(x0, 0), zs[1], " ZG %.2f" % zs[1], va="bottom", ha="left",
-                    fontsize=9, color="#8b6508", zorder=8)
+                    fontsize=10.5, fontweight="bold", color="#8b6508", zorder=8)
             ax.text(max(x0, 0), zs[0], " ZD %.2f" % zs[0], va="top", ha="left",
-                    fontsize=9, color="#8b6508", zorder=8)
+                    fontsize=10.5, fontweight="bold", color="#8b6508", zorder=8)
             ax.text(max(x0, 0) + 0.4, (zs[0] + zs[1]) / 2, "中枢", va="center",
-                    ha="left", fontsize=12, color="#8b6508", alpha=0.85, zorder=8)
+                    ha="left", fontsize=15, fontweight="bold", color="#8b6508",
+                    alpha=0.95, zorder=8)
 
     # ── 买点 / 卖点 ──（样式见模块级 BUY_STYLE / SELL_STYLE）
     for kind, lst, styles, dy in (("买", ck.get("buy_list") or [], BUY_STYLE, -1),
