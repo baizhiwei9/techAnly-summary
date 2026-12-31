@@ -128,24 +128,29 @@ def draw(tg, df, dd, st, out, n_show=400):
     if has_vol:
         axV.bar(x, _v.values.astype(float), width=bw, color=cols, alpha=0.72)
 
-    # ── ③ 均线：MA10 / MA20 / MA160 ──
-    for nn, col, lw, ls, lab in ((10, "#ff9f43", 1.3, "-", "MA10"),
-                                 (20, "#2e86de", 1.6, "-", "MA20"),
-                                 (160, "#8e44ad", 1.8, "--", "MA160(大级别)")):
+    # ── ③ 均线：MA40（白）/ MA160（紫）──
+    import matplotlib.patheffects as _pe
+    for nn, col, lw, ls, lab in ((40, "#ffffff", 1.8, "-", "MA40"),
+                                 (160, "#a855f7", 1.8, "--", "MA160(大级别)")):
         key = "ma%d" % nn
         if key not in dd.columns:
             continue
         y = dd[key].values[start:]
         if np.all(~np.isfinite(y)):
             continue
-        ax.plot(np.arange(len(y)), y, color=col, lw=lw, ls=ls, alpha=0.85,
+        if nn == 40:  # 白底上白线要加暗描边才看得见
+            ax.plot(np.arange(len(y)), y, color="#334155", lw=lw + 2.4, ls=ls,
+                    alpha=0.6, zorder=4.6)
+        ax.plot(np.arange(len(y)), y, color=col, lw=lw, ls=ls, alpha=0.95,
                 label=lab, zorder=5)
         yv = y[-1] if len(y) else np.nan
         if np.isfinite(yv):
-            ax.annotate("%s %.2f" % (lab.split("(")[0], yv), xy=(nv - 0.5, yv),
-                        xytext=(7, 0), textcoords="offset points", va="center", ha="left",
-                        fontsize=8, color=col, fontweight="bold",
-                        annotation_clip=False, zorder=14)
+            an = ax.annotate("%s %.2f" % (lab.split("(")[0], yv), xy=(nv - 0.5, yv),
+                             xytext=(7, 0), textcoords="offset points", va="center", ha="left",
+                             fontsize=8, color=col, fontweight="bold",
+                             annotation_clip=False, zorder=14)
+            if nn == 40:
+                an.set_path_effects([_pe.withStroke(linewidth=2.4, foreground="#334155")])
 
     # ── ④ 中枢：线段连续三段重叠区 ──
     for zs in st.get("zs") or []:
@@ -156,9 +161,9 @@ def draw(tg, df, dd, st, out, n_show=400):
         if x1 <= x0:
             continue
         ax.add_patch(Rectangle((x0, zs["zd"]), x1 - x0, zs["zg"] - zs["zd"],
-                               facecolor="#ffc933", alpha=0.34,
-                               edgecolor="#c07800", lw=2.6, zorder=6))
-        ax.hlines([zs["zg"], zs["zd"]], x0, x1, colors="#c07800",
+                               facecolor="#ffd700", alpha=0.26,
+                               edgecolor="#eab308", lw=2.6, zorder=6))
+        ax.hlines([zs["zg"], zs["zd"]], x0, x1, colors="#eab308",
                   lw=1.6, ls="--", alpha=0.95, zorder=7)
         if (x1 - x0) > nv * 0.05:
             ax.text((x0 + x1) / 2, zs["zg"], "中枢 %.0f~%.0f" % (zs["zd"], zs["zg"]),
