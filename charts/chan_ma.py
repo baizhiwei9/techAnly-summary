@@ -45,7 +45,7 @@ def build(target="中证500", level="day", n=400, df=None):
         ren = {}
         for c in d.columns:
             lc = str(c).lower()
-            if lc in ("date", "Date"):
+            if lc in ("date", "dt", "trade_date"):
                 ren[c] = "dt"
             elif lc in ("vol", "volume"):
                 ren[c] = "volume"
@@ -138,7 +138,7 @@ def draw(tg, df, dd, st, out, n_show=400):
         y = dd[key].values[start:]
         if np.all(~np.isfinite(y)):
             continue
-        if nn == 40:  # 白底上白线要加暗描边才看得见
+        if nn == 40:  # 黄线加暗描边，在浅色底/K线上更清楚
             ax.plot(np.arange(len(y)), y, color="#334155", lw=lw + 2.4, ls=ls,
                     alpha=0.6, zorder=4.6)
         ax.plot(np.arange(len(y)), y, color=col, lw=lw, ls=ls, alpha=0.95,
@@ -275,7 +275,7 @@ def draw(tg, df, dd, st, out, n_show=400):
 
     name = tg.get("disp") or tg.get("name") if isinstance(tg, dict) else str(tg)
     ax.set_title("缠论 · 均线版（趋势浪子原文口径）｜%s ｜ %s ｜近 %d 根 ｜ 笔=MA5/10 双穿 MA20 ｜ "
-                 "线段=MA20/40 双穿 MA80 ｜ 底色=走势类型 ｜ 黄框=中枢"
+                 "线段=MA20/40 双穿 MA80 ｜ 底色=走势类型 ｜ 白框=中枢"
                  % (name, lvl_txt, nv), fontsize=11.5 if intraday else 13, pad=10)
     ax.set_ylabel("价格", fontsize=10)
     ax.grid(True, ls=":", color="#cccccc", alpha=0.55)

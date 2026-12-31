@@ -52,8 +52,13 @@ RED, GRN = "#d62728", "#2ca02c"
 # ─────────── 缠论：带原始索引的合并K线 ───────────
 # 几何计算全部复用 chan_smc_index（本地分型版唯一口径），
 # 不再在画图层维护第二套包含/分型/成笔逻辑。
-def chan_geometry(hb):
-    """从 OHLC 算出一整套可绘图几何：笔端点 / 中枢 / 买卖点"""
+def chan_geometry(hb, tag="h1", ck=None):
+    """从 OHLC 算出一整套可绘图几何：笔端点 / 中枢 / 买卖点
+
+    tag: chan_read 的新鲜度口径（h1/day/week）；外部数据应按图的实际级别传入。
+    ck: 可选，调用方已算好的 chan_read 结果（可注入 buy_list/sell_list/stage），
+        传入后不再调用 C.chan_read。
+    """
     bars = list(zip(hb["high"].astype(float).values,
                     hb["low"].astype(float).values,
                     hb["close"].astype(float).values))
@@ -72,7 +77,8 @@ def chan_geometry(hb):
         e = min(z["end"], len(segs) - 1)
         zs_x = (segs[z["i"]]["i0o"], segs[e]["i1o"])
     # 买卖点（复用 chan_smc_index 的正式判定，保证和图一致）
-    ck = C.chan_read(bars, "h1")
+    if ck is None:
+        ck = C.chan_read(bars, tag)
     return {"bars": bars, "mb": mb, "bi": pts, "segs": segs,
             "zs": zs, "zs_x": zs_x, "ck": ck}
 
@@ -85,9 +91,11 @@ SELL_STYLE = {"一卖": ("v", "#8b0000", 260), "二卖": ("v", "#d73027", 200),
 
 
 # ─────────── 画图 ───────────
-def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
+def draw(name, level="h1", n=120, out=None, show_macd=True, df=None, ck=None):
     """df: 可选，直接传入一段 OHLCV 数据（列 date/dt/Date, open, high, low, close, [volume]），
-    传了就不再去取数（任意品种/任意数据源都能画）。
+    传了就不再去取数（任意品种/任意数据源都能画）。外部 df 的 level 按时间戳自动识别
+    （含时分→h1，否则 day），不依赖调用方传参。
+    ck: 可选，直接注入 chan_read 结果（买卖点/阶段等），绕过 C.chan_read。
     volume 可选：没传/全空时整栏成交量不画（panel 自动重排）。"""
     import mplfinance as mpf  # 惰性导入：只有单图模式才依赖 mplfinance
     if df is not None:
@@ -102,7 +110,9 @@ def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
         d = d.rename(columns=ren)
         d["Date"] = pd.to_datetime(d["Date"])
         df = d.sort_values("Date").reset_index(drop=True)
-        level = "day"
+        # 按时间戳自动识别级别，避免外部小时线被强行标成日线
+        _dts = df["Date"].dropna()
+        level = "h1" if bool(((_dts.dt.hour != 0) | (_dts.dt.minute != 0)).any()) else "day"
     elif level == "h1":
         # ① data_hub `minute_bar`（要 volume；C.fetch_60 只返回 OHLC 四列）
         df = None
@@ -139,7 +149,8 @@ def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
     df = df.sort_values("Date").reset_index(drop=True)
     # 图上只画最近 n 根，但**缠论用全量K线算**（不然笔/中枢会变），再按索引裁切
     total = len(df)
-    full_geo = chan_geometry(df)
+    _tag = "day" if level == "day" else "h1"
+    full_geo = chan_geometry(df, tag=_tag, ck=ck)
     start = max(0, total - n)
     view = df.iloc[start:].reset_index(drop=True)
     view = view.set_index("Date")          # mplfinance 要求 DatetimeIndex
@@ -149,7 +160,7 @@ def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
         """原始索引 → 视图内的 x（mplfinance 用 0..N-1 整数位）"""
         return orig_i - start
 
-    geo = chan_geometry(df)
+    geo = full_geo
     ck = geo["ck"]
     zs = geo["zs"]
     P = float(view["close"].iloc[-1])
@@ -185,13 +196,14 @@ def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
         _pr = (6, 3)
     else:
         _pr = (6,)
-    fig, axlist = mpf.plot(
-        view, type="candle", style=style,
-        volume=has_vol, addplot=aps if show_macd else None,
-        panel_ratios=_pr,
-        figsize=(16, 10), returnfig=True, xrotation=0,
-        title="",
+    _plot_kw = dict(
+        type="candle", style=style, volume=has_vol,
+        panel_ratios=_pr, figsize=(16, 10), returnfig=True,
+        xrotation=0, title="",
     )
+    if show_macd:
+        _plot_kw["addplot"] = aps
+    fig, axlist = mpf.plot(view, **_plot_kw)
     ax = axlist[0]
 
     # ── 笔（折线）──
@@ -1436,7 +1448,8 @@ def main():
     ap.add_argument("--csv", default=None,
                     help="直接读本地 CSV（需含 date,open,high,low,close[,vol/volume] 列）出图，不走取数")
     ap.add_argument("--name", default=None, help="配合 --csv：图上显示的品种名")
-    ap.add_argument("--level", default="h1", choices=["h1", "day"])
+    ap.add_argument("--level", default=None, choices=["h1", "day"],
+                    help="h1=小时线60m / day=日线；单图默认 h1，--csv 按时间戳自动识别")
     ap.add_argument("--n", type=int, default=120, help="图上显示最近多少根K线（判定仍用全量）")
     ap.add_argument("--out", default=None)
     ap.add_argument("--all", action="store_true", help="5 指数小时线各出一张")
@@ -1486,7 +1499,7 @@ def main():
     if a.csv:
         _cdf = pd.read_csv(a.csv)
         _nm = a.name or os.path.splitext(os.path.basename(a.csv))[0]
-        p = draw(_nm, "day", a.n, a.out, show_macd=True, df=_cdf)
+        p = draw(_nm, a.level or "day", a.n, a.out, show_macd=True, df=_cdf)
         print("[OK]", p)
         return 0
 
@@ -1494,7 +1507,7 @@ def main():
         paths = []
         for nm, _c in C.IDX:
             try:
-                p = draw(nm, a.level, a.n)
+                p = draw(nm, a.level or "h1", a.n)
                 print("[OK]", p, flush=True)
                 paths.append(p)
             except Exception as e:
@@ -1545,7 +1558,7 @@ def main():
         print("[OK]", p)
         return 0
 
-    p = draw(a.index, a.level, a.n, a.out)
+    p = draw(a.index, a.level or "h1", a.n, a.out)
     print("[OK]", p)
     return 0
 
