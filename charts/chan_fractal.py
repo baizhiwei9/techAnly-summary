@@ -85,9 +85,26 @@ SELL_STYLE = {"一卖": ("v", "#8b0000", 260), "二卖": ("v", "#d73027", 200),
 
 
 # ─────────── 画图 ───────────
-def draw(name, level="h1", n=120, out=None, show_macd=True):
+def draw(name, level="h1", n=120, out=None, show_macd=True, df=None):
+    """df: 可选，直接传入一段 OHLCV 数据（列 date/dt/Date, open, high, low, close, [volume]），
+    传了就不再去取数（任意品种/任意数据源都能画）。"""
     import mplfinance as mpf  # 惰性导入：只有单图模式才依赖 mplfinance
-    if level == "h1":
+    if df is not None:
+        d = df.copy()
+        ren = {}
+        for c in d.columns:
+            lc = str(c).lower()
+            if lc in ("dt", "date", "trade_date"):
+                ren[c] = "Date"
+            elif lc in ("vol", "volume"):
+                ren[c] = "volume"
+        d = d.rename(columns=ren)
+        if "volume" not in d.columns:
+            d["volume"] = 0.0
+        d["Date"] = pd.to_datetime(d["Date"])
+        df = d.sort_values("Date").reset_index(drop=True)
+        level = "day"
+    elif level == "h1":
         # ① data_hub `minute_bar`（要 volume；C.fetch_60 只返回 OHLC 四列）
         df = None
         try:
@@ -1404,6 +1421,9 @@ def draw_stack(pairs, out=None, n_show=160, row_h=7.8, width=12.0, dpi=150,
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--index", default="中证500", choices=[x[0] for x in C.IDX])
+    ap.add_argument("--csv", default=None,
+                    help="直接读本地 CSV（需含 date,open,high,low,close[,vol/volume] 列）出图，不走取数")
+    ap.add_argument("--name", default=None, help="配合 --csv：图上显示的品种名")
     ap.add_argument("--level", default="h1", choices=["h1", "day"])
     ap.add_argument("--n", type=int, default=120, help="图上显示最近多少根K线（判定仍用全量）")
     ap.add_argument("--out", default=None)
@@ -1450,6 +1470,13 @@ def main():
     if a.alert_email and not a.stack:
         raise SystemExit("--alert-email 只在 --stack（多指数堆叠）模式下生效；"
                          "单图/对比请改用 charts/rmt_rc.py --alert --email")
+
+    if a.csv:
+        _cdf = pd.read_csv(a.csv)
+        _nm = a.name or os.path.splitext(os.path.basename(a.csv))[0]
+        p = draw(_nm, "day", a.n, a.out, show_macd=True, df=_cdf)
+        print("[OK]", p)
+        return 0
 
     if a.all:
         paths = []

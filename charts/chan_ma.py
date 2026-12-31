@@ -35,13 +35,29 @@ MODE_TEXT = {"trend_up": ("#c62828", "上涨趋势"),
              "range": ("#5f5f5f", "盘整")}
 
 
-def build(target="中证500", level="day", n=400):
-    """装载数据并算均线版结构（level: day=日线 / h1=小时线60m，走 DataHub minute_bar）"""
-    tg = T.resolve(target)
-    if str(level).lower() in ("h1", "60", "60m", "hour"):
-        df = T.load_h1(tg, n=max(int(n or 400), 260))
+def build(target="中证500", level="day", n=400, df=None):
+    """装载数据并算均线版结构（level: day=日线 / h1=小时线60m，走 DataHub minute_bar）
+    df: 可选，直接传入一段 OHLCV 数据（列 date/dt, open, high, low, close, [vol/volume]），
+        传了就不再去取数（任意品种/任意数据源都能算）。"""
+    if df is not None:
+        d = df.copy()
+        ren = {}
+        for c in d.columns:
+            lc = str(c).lower()
+            if lc in ("date", "Date"):
+                ren[c] = "dt"
+            elif lc in ("vol", "volume"):
+                ren[c] = "volume"
+        d = d.rename(columns=ren)
+        d["dt"] = pd.to_datetime(d["dt"])
+        df = d.sort_values("dt").reset_index(drop=True)
+        tg = {"disp": str(target)}
     else:
-        df = T.load_day(tg)
+        tg = T.resolve(target)
+        if str(level).lower() in ("h1", "60", "60m", "hour"):
+            df = T.load_h1(tg, n=max(int(n or 400), 260))
+        else:
+            df = T.load_day(tg)
     if df is None or len(df) < 170:
         raise SystemExit("[ERR] %s 数据不足（%s 根）" % (target, 0 if df is None else len(df)))
     dd = M.add_ind(df)
@@ -279,10 +295,18 @@ def main():
                     help="day=日线 / h1=小时线60m（走 DataHub minute_bar）")
     ap.add_argument("--n", type=int, default=400, help="图上显示最近多少根（判定用全量）")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--csv", default=None,
+                    help="直接读本地 CSV（需含 date,open,high,low,close[,vol] 列）出图，不走取数")
+    ap.add_argument("--name", default=None, help="配合 --csv：图上显示的品种名")
     ap.add_argument("--push", action="store_true", help="推 QQ + 飞书")
     a = ap.parse_args()
 
-    tg, df, dd, st = build(a.target, a.level, a.n)
+    if a.csv:
+        df = pd.read_csv(a.csv)
+        tg, df, dd, st = build(a.name or os.path.splitext(os.path.basename(a.csv))[0],
+                              "day", a.n, df=df)
+    else:
+        tg, df, dd, st = build(a.target, a.level, a.n)
     os.makedirs(OUT_DIR, exist_ok=True)
     d8 = pd.Timestamp.now().strftime("%Y%m%d")
     name = tg.get("disp") or tg.get("name") if isinstance(tg, dict) else str(tg)
