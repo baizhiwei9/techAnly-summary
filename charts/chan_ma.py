@@ -128,9 +128,9 @@ def draw(tg, df, dd, st, out, n_show=400):
     if has_vol:
         axV.bar(x, _v.values.astype(float), width=bw, color=cols, alpha=0.72)
 
-    # ── ③ 均线：MA40（白）/ MA160（紫）──
+    # ── ③ 均线：MA40（黄）/ MA160（紫）──
     import matplotlib.patheffects as _pe
-    for nn, col, lw, ls, lab in ((40, "#ffffff", 1.8, "-", "MA40"),
+    for nn, col, lw, ls, lab in ((40, "#eab308", 1.8, "-", "MA40"),
                                  (160, "#a855f7", 1.8, "--", "MA160(大级别)")):
         key = "ma%d" % nn
         if key not in dd.columns:
@@ -161,16 +161,16 @@ def draw(tg, df, dd, st, out, n_show=400):
         if x1 <= x0:
             continue
         ax.add_patch(Rectangle((x0, zs["zd"]), x1 - x0, zs["zg"] - zs["zd"],
-                               facecolor="#ffd700", alpha=0.26,
-                               edgecolor="#eab308", lw=2.6, zorder=6))
-        ax.hlines([zs["zg"], zs["zd"]], x0, x1, colors="#eab308",
-                  lw=1.6, ls="--", alpha=0.95, zorder=7)
+                               facecolor="#ffffff", alpha=0.45,
+                               edgecolor="#475569", lw=2.2, zorder=6))
+        ax.hlines([zs["zg"], zs["zd"]], x0, x1, colors="#475569",
+                  lw=1.4, ls="--", alpha=0.9, zorder=7)
         if (x1 - x0) > nv * 0.05:
             ax.text((x0 + x1) / 2, zs["zg"], "中枢 %.0f~%.0f" % (zs["zd"], zs["zg"]),
-                    fontsize=10, color="#8b6508", ha="center", va="bottom",
+                    fontsize=10, color="#334155", ha="center", va="bottom",
                     fontweight="bold", zorder=12,
                     bbox=dict(boxstyle="round,pad=0.18", fc="white",
-                              ec="#b8860b", lw=0.9, alpha=0.95))
+                              ec="#94a3b8", lw=0.9, alpha=0.95))
 
     # ── ⑤ 线段（粗深蓝，主结构）──
     sx, sy = [], []
@@ -207,15 +207,16 @@ def draw(tg, df, dd, st, out, n_show=400):
             bx.append(xi)
             by.append(p["px"])
     if len(bx) >= 2:
-        ax.plot(bx, by, color="#e07020", lw=2.4, alpha=1.0, zorder=8,
+        ax.plot(bx, by, color="#334155", lw=4.2, alpha=0.45, zorder=7.6)
+        ax.plot(bx, by, color="#ffffff", lw=2.4, alpha=1.0, zorder=8,
                 label="笔 = MA5/10 双穿 MA20")
         bp = st["bi"][-1]
         if bp.get("live") and bx[-1] < nv - 1:
-            ax.plot([bx[-1], nv - 1], [by[-1], float(c[-1])], color="#e07020",
-                    lw=1.8, ls="--", alpha=0.85, zorder=8)
+            ax.plot([bx[-1], nv - 1], [by[-1], float(c[-1])], color="#ffffff",
+                    lw=1.8, ls="--", alpha=0.95, zorder=8)
         for i in range(len(bx)):
-            ax.scatter([bx[i]], [by[i]], s=36, marker="o", color="#e07020",
-                       edgecolor="white", lw=0.9, zorder=9)
+            ax.scatter([bx[i]], [by[i]], s=36, marker="o", color="#ffffff",
+                       edgecolor="#334155", lw=0.9, zorder=9)
 
     # ── ⑦ 角标：可交易性 / 当前走势 / 当前位置 ──
     tr = M.verdict(dd)
