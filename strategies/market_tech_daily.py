@@ -1386,6 +1386,16 @@ def main():
             txt += "\n\n%s\n\n%s" % ("─" * 30, eF["txt"])
     except Exception as e:
         print("[WARN] ETF净申赎模块:", str(e)[:150])
+    # ── 风险三派（技术派 / 金融数学派 / 大模型派）2026-12-31 大佬要求：
+    #    挂在「大盘技术拆解」的风险栏目下；技术派=规则引擎0 token，金融数学派=统计内核0 token，
+    #    大模型派=按需调用（默认关闭）。模块：strategies/risk_triptych.py
+    try:
+        import risk_triptych as RT
+        rb = RT.section_text()
+        if rb:
+            txt += "\n\n%s\n\n%s" % ("─" * 30, rb)
+    except Exception as e:
+        print("[WARN] 风险三派模块:", str(e)[:150])
     print(txt)
     p = os.path.join(WS, ".cache/market_tech_%s.txt" % datetime.now().strftime("%Y%m%d_%H%M"))
     open(p, "w", encoding="utf-8").write(txt)
