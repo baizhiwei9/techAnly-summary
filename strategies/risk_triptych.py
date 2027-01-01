@@ -456,7 +456,7 @@ def matrix_table(symbols=None) -> str:
         from chanlun.fractal import y1_watch as Y1  # type: ignore
     except Exception:
         Y1 = None
-    lines = ["⑤ 技术预警矩阵（五大宽基｜形态测幅 · 缠论 · SMC · 均线；0 token）",
+    lines = ["技术预警矩阵（五大宽基｜形态测幅 · 缠论 · SMC · 均线）",
              "| 指数 | 形态测幅（M头/W底） | 缠论 日 / 周 | SMC 日 / 周 | 均线 / 60日位 |",
              "|---|---|---|---|---|"]
     n = 0
@@ -514,26 +514,8 @@ def collect(symbols=None) -> list[dict]:
 
 
 def section_text(symbols=None, llm: bool = False) -> str:
-    facts = collect(symbols)
-    if not facts:
-        return ""
-    asof = facts[0]["asof"]
-    L = [f"【风险三派｜截至 {asof}】技术派=规则引擎(0 token) / 金融数学派=统计内核(0 token) / "
-         f"大模型派=按需(消耗 token，默认关)"]
-    # ① 技术派逐指数长文字 → 已删（2027-01-01 大佬：删 ①，留 ⑤ 表）
-    L.append("② 金融数学派（GBM 首达 / OU 半衰期；纯数值，不消耗模型）")
-    for f in facts:
-        L.append("  " + math_line(f["name"], f["math"]))
-    lv = llm_view(facts, enable=llm)
-    L.append("③ 大模型派（LLM 叙事/情景；消耗 token，默认关闭）")
-    L.append(f"  {lv['note']}；prompt 约 {lv['tokens_est']} tokens，开启用 --llm-prompt 查看")
-    at = alerts_text(symbols)
-    if at:
-        L.append(at)
-    mt = matrix_table(symbols)
-    if mt:
-        L.append(mt)
-    return "\n".join(L)
+    """日报用：只给 ⑤ 技术预警矩阵（2027-01-01 大佬：②③④ 啰嗦的删掉，只留这张表）。"""
+    return matrix_table(symbols)
 
 
 def main():
