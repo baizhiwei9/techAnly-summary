@@ -35,8 +35,8 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 
+# 五大宽基（2027-01-01 大佬：上证指数不用，只留五个宽基）
 WATCH = [
-    ("sh000001", "上证指数"),
     ("sh000300", "沪深300"),
     ("sh000905", "中证500"),
     ("sh000852", "中证1000"),
