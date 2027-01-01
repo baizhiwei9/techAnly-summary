@@ -118,8 +118,10 @@ python -m pytest -q tests
 `mmt/mtop_prob.py` 把双头（M头）从“图形识别”扩展到“测幅满足 + 概率 + 时间分位”，数学内核放在
 `ak-library/aklib/stats/double_top.py`（本仓库只做桥接，依赖方向 measured_move → aklib）：
 
-- 口径：两小时段（默认 7 月、8 月）各自最高点为头；颈线=两头之间最低价（可切收盘/实体）；
-  H=两头均值−颈线；连续 3 根收盘站回颈线=失效。
+- 口径（**头1最高、头2次高**）：头1=锚定月（默认 7 月）最高；头2=头1 之后 60 根内**次高的摆动高点**
+  （局部 ±1 根最高，且与头1 对称在 ±10% 内、中间回落 ≥3%），不再按“8 月最高”硬选；颈线=两头之间
+  最低价（可切收盘/实体）；H=两头均值−颈线；连续 3 根收盘站回颈线=失效。科创50 2026 因此取
+  7/01 2255.25 与 7/10 2233.54，而不是 8/18 的 1798.78（更低的高点不是头2）。
 - **触发（跌到颈线位置即触发）**：`trigger` 区块给出 `trigger_price`（=颈线）、
   `first_touch_date`（盘中最低价≤颈线，预警）、`trigger_date`/`trigger_close`（收盘<颈线，确认）、
   `episodes`（多段触发：每段 `trigger_date / trigger_close / invalidation_date / reclaim_start / bars_active`）、
@@ -135,10 +137,15 @@ python -m pytest -q tests
   `p_t2_by`、`p_t1_from_now` / `p_t2_from_now`、`cond_quantiles_t1` / `cond_quantiles_t2`）、
   当前时点的条件概率（已过 N 日）；传入事件面板时给回前高 / T1 / T2 的 KM 无条件与
   “已过 N 日仍未发生”的条件概率（不传面板则标注“无法估计”，不编造基准）。
+- **双底（W底）**：`detect_wbottom` 与 `wbottom_probability` 镜像实现——底1=锚定区间最低、底2=其后
+  次低摆动低点（±10% 内、中间反弹 ≥3%）、颈线=两底间最高、突破=首次收盘 > 颈线；测幅
+  `T1 = 突破收盘 + H`、`T2 = 突破收盘 + 2H`；突破后连续 3 根收盘跌回颈线=失效。
+  `--pattern wbottom --anchor-month 11` 可直接输出。
 - 用法：
 
 ```bash
 python -m measured_move.mmt.mtop_prob --csv data/index/sh000688.csv --year 2026 --name 科创50
+python -m measured_move.mmt.mtop_prob --csv data/index/sh000688.csv --year 2026 --pattern wbottom --anchor-month 11
 python -m measured_move.mmt.mtop_prob --csv data/index/sh000688.csv --year 2026     --panel output/events_panel.csv --json output/mtop.json
 python -m measured_move.mmt.mtop_prob --csv data/index/sh000688.csv --year 2026 --trigger-only
 python -m measured_move.mmt.mtop_prob --symbol AP0 --year 2026

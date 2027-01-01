@@ -64,39 +64,66 @@ def _load_aklib():
     )
 
 
-def detect_mtop(df: pd.DataFrame, year: int, month1: int = 7, month2: int = 8,
+def detect_mtop(df: pd.DataFrame, year: int, month1: int = 7, month2: Optional[int] = None,
                 neckline_mode: str = "low", head_mode: str = "high") -> Dict[str, object]:
-    """按用户口径在指定年份定位 M 头，返回带日期的形态字典（不含任何推断值）。"""
+    """在指定年份定位 M 头：头1=7月最高，头2=其后次高摆动高点（不是固定8月最高）。
+
+    口径与 aklib.stats.double_top.detect_double_top 一致：头1 最高、头2 次高且
+    与头1 对称（默认 ±10%）、中间回落 >=3%；颈线=两头之间最低（可切收盘/实体）；
+    破位=头2 后首次收盘 < 颈线。科创50 2026 会取 7/01 2255.25 与 7/10 2233.54，
+    而不是 8/18 的 1798.78（那是更低的高点，不是双头的头2）。
+    """
+    dt = _load_aklib()
     d = df.copy()
     d["date"] = pd.to_datetime(d["date"])
-    y = d[d["date"].dt.year == year].sort_values("date").reset_index(drop=True)
-    if y.empty:
-        raise ValueError(f"{year} 年没有数据")
-    m1 = y[y["date"].dt.month == month1]
-    m2 = y[y["date"].dt.month == month2]
-    if m1.empty or m2.empty:
-        raise ValueError(f"{year} 年缺少 {month1} 月或 {month2} 月数据")
-    hcol1 = "high" if head_mode == "high" else "close"
-    h1 = m1.loc[m1[hcol1].idxmax()]
-    h2 = m2.loc[m2[hcol1].idxmax()]
-    if pd.Timestamp(h2["date"]) <= pd.Timestamp(h1["date"]):
-        raise ValueError("第二个头必须晚于第一个头；请检查月份/数据")
-    between = y[(y["date"] > h1["date"]) & (y["date"] < h2["date"])]
-    if between.empty:
-        raise ValueError("两头之间没有交易日，无法定义颈线")
-    ncol = "close" if neckline_mode in ("close", "body") else "low"
-    nk = between.loc[between[ncol].idxmin()]
-    post = y[(y["date"] > h2["date"]) & (y["close"] < float(nk[ncol]))]
-    if post.empty:
-        raise ValueError("第二个头之后没有收盘跌破颈线的交易日")
-    bk = post.iloc[0]
-    return {
-        "h1_date": str(pd.Timestamp(h1["date"]).date()), "h1": float(h1[hcol1]),
-        "h2_date": str(pd.Timestamp(h2["date"]).date()), "h2": float(h2[hcol1]),
-        "neck_date": str(pd.Timestamp(nk["date"]).date()), "neck": float(nk[ncol]),
-        "neck_close": float(nk["close"]),
-        "break_date": str(pd.Timestamp(bk["date"]).date()), "break_close": float(bk["close"]),
+    d = d.sort_values("date").reset_index(drop=True)
+    r = dt.detect_double_top(d, year, anchor_month=month1, swing_k=1,
+                             symmetry_tol=0.10, min_depth=0.03, max_wait=60)
+    out = {
+        "h1_date": r["h1_date"], "h1": float(r["h1"]),
+        "h2_date": r["h2_date"], "h2": float(r["h2"]),
+        "neck_date": r["neck_date"], "neck": float(r["neck"]),
+        "neck_close": float(d.loc[r["neck_idx"], "close"]),
+        "break_date": r["break_date"], "break_close": float(r["break_close"]),
+        "H": float(r["H"]), "T1": float(r["T1"]), "T2": float(r["T2"]),
+        "symmetry": float(r["symmetry"]), "depth": float(r["depth"]),
         "neckline_mode": neckline_mode, "head_mode": head_mode,
+        "rule": r["rule"],
+    }
+    if neckline_mode in ("close", "body"):
+        # 用收盘口径重算颈线与破位（头仍取最高）
+        seg = d[(d["date"] > pd.Timestamp(r["h1_date"])) & (d["date"] < pd.Timestamp(r["h2_date"]))]
+        nk_row = seg.loc[seg["close"].idxmin()]
+        post = d[(d["date"] > pd.Timestamp(r["h2_date"])) & (d["close"] < float(nk_row["close"]))]
+        if len(post):
+            bk = post.iloc[0]
+            H = 0.5 * (r["h1"] + r["h2"]) - float(nk_row["close"])
+            out.update({"neck": float(nk_row["close"]), "neck_close": float(nk_row["close"]),
+                        "neck_date": str(pd.Timestamp(nk_row["date"]).date()),
+                        "break_date": str(pd.Timestamp(bk["date"]).date()),
+                        "break_close": float(bk["close"]), "H": H,
+                        "T1": float(bk["close"]) - H, "T2": float(bk["close"]) - 2 * H})
+    return out
+
+
+def detect_wbottom(df: pd.DataFrame, year: int, month1: Optional[int] = None,
+                   neckline_mode: str = "low") -> Dict[str, object]:
+    """在指定年份定位 W 底：底1=锚定区间最低，底2=其后次低摆动低点，颈线=两底间最高。"""
+    dt = _load_aklib()
+    d = df.copy()
+    d["date"] = pd.to_datetime(d["date"])
+    d = d.sort_values("date").reset_index(drop=True)
+    r = dt.detect_double_bottom(d, year, anchor_month=month1, swing_k=1,
+                                symmetry_tol=0.10, min_depth=0.03, max_wait=60)
+    return {
+        "l1_date": r["l1_date"], "l1": float(r["l1"]),
+        "l2_date": r["l2_date"], "l2": float(r["l2"]),
+        "neck_date": r["neck_date"], "neck": float(r["neck"]),
+        "break_date": r["break_date"], "break_close": float(r["break_close"]),
+        "H": float(r["H"]), "T1": float(r["T1"]), "T2": float(r["T2"]),
+        "symmetry": float(r["symmetry"]), "depth": float(r["depth"]),
+        "status": r["status"], "active": r["active"], "n_triggers": r["n_triggers"],
+        "episodes": r["episodes"], "rule": r["rule"],
     }
 
 
@@ -146,11 +173,11 @@ def _panel_km(p: pd.DataFrame, col: str, elapsed: int, horizon: int,
     s0 = float(S.loc[:elapsed].iloc[-1]) if elapsed > 0 else 1.0
     cond = {}
     for h in horizons:
-        if elapsed + h > elapsed:
-            st = float(S.loc[:min(elapsed + h, horizon)].iloc[-1])
-            cond[str(h)] = float(max(0.0, 1.0 - st / s0)) if s0 > 0 else float("nan")
-        else:
+        if elapsed + h > horizon:
             cond[str(h)] = None
+        else:
+            st = float(S.loc[:elapsed + h].iloc[-1])
+            cond[str(h)] = float(max(0.0, 1.0 - st / s0)) if s0 > 0 else float("nan")
     return {"unconditional": km, "conditional_from_elapsed": cond,
             "s0_at_elapsed": float(s0)}
 
@@ -284,6 +311,85 @@ def mtop_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
     return out
 
 
+def wbottom_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
+                        horizon: int = 250, anchor_month: Optional[int] = None,
+                        panel: Optional[pd.DataFrame] = None) -> Dict[str, object]:
+    """W 底（双底）版本：突破颈线后输出 1×H / 2×H 涨幅测幅满足、触发状态与概率。
+
+    镜像 `mtop_probability`：T1 = 突破收盘 + H，T2 = 突破收盘 + 2H；突破=收盘 >
+    颈线；失效=突破后连续 3 根收盘跌回颈线之下。事件面板若为 W 底面板
+    （build_w_event_panel），可传 --panel-w 得到 KM 概率。
+    """
+    dt = _load_aklib()
+    d = df.copy()
+    d["date"] = pd.to_datetime(d["date"])
+    d = d.sort_values("date").reset_index(drop=True)
+    s = detect_wbottom(d, year, anchor_month)
+    H = s["H"]
+    T1, T2 = s["T1"], s["T2"]
+    bi = int(d.index[d["date"] == pd.Timestamp(s["break_date"])][0])
+    c0 = float(s["break_close"])
+    ret = np.log(d["close"]).diff()
+    sig60 = float(ret.iloc[max(0, bi - 59):bi + 1].std(ddof=1))
+    cur = float(d["close"].iloc[-1])
+    elapsed = int(len(d) - 1 - bi)
+    t1 = _target_hit(d, bi, T1, "up")
+    t2 = _target_hit(d, bi, T2, "up")
+    status = ("已满足两倍测幅（T2）" if t2["satisfied"] else
+              ("已满足一倍测幅（T1），未及两倍（T2）" if t1["satisfied"] else
+               "一倍测幅（T1）尚未到达"))
+    out: Dict[str, object] = {
+        "symbol": symbol, "year": year, "pattern": "w_bottom",
+        "spec": {**s, "H": H, "H_pct": H / s["neck"], "T1": T1, "T2": T2,
+                 "T1_pct_of_break": T1 / c0 - 1.0, "T2_pct_of_break": T2 / c0 - 1.0,
+                 "bars_since_break": elapsed, "current": cur},
+        "measured_move": {
+            "H": H, "H_pct_of_neck": H / s["neck"],
+            "max_advance_over_H": (t1["extreme_after_break"] - c0) / H if H > 0 else float("nan"),
+            "status": status,
+            "targets": {
+                "1x": {"label": "一倍涨幅满足（T1 = 突破收盘 + H）", "target": float(T1),
+                       "dist_from_break_pct": float(T1 / c0 - 1.0),
+                       "dist_from_now_pct": float(T1 / cur - 1.0), **t1},
+                "2x": {"label": "两倍涨幅满足（T2 = 突破收盘 + 2H）", "target": float(T2),
+                       "dist_from_break_pct": float(T2 / c0 - 1.0),
+                       "dist_from_now_pct": float(T2 / cur - 1.0), **t2},
+            },
+        },
+        "trigger": {"trigger_price": float(s["neck"]), "status": s["status"],
+                    "active": s["active"], "episodes": s["episodes"],
+                    "trigger_rule": "预警：最高价 >= 颈线；确认：收盘价 > 颈线；失效：连续 3 根收盘 < 颈线"},
+        "gbm": {
+            "sigma_daily": sig60,
+            "to_t1_from_break": dt.gbm_hit_quantiles(float(np.log(T1 / c0)), sig60),
+            "to_t2_from_break": dt.gbm_hit_quantiles(float(np.log(T2 / c0)), sig60),
+            "to_t1_from_now": dt.gbm_hit_quantiles(float(np.log(T1 / cur)), sig60),
+            "to_t2_from_now": dt.gbm_hit_quantiles(float(np.log(T2 / cur)), sig60),
+            "p_t1_by": {str(h): dt.gbm_hit_prob(float(np.log(T1 / c0)), sig60, h) for h in (20, 60, 120, 250)},
+            "p_t2_by": {str(h): dt.gbm_hit_prob(float(np.log(T2 / c0)), sig60, h) for h in (20, 60, 120, 250)},
+            "p_t1_from_now": {str(h): dt.gbm_hit_prob(float(np.log(T1 / cur)), sig60, h) for h in (60, 120, 250)},
+            "p_t2_from_now": {str(h): dt.gbm_hit_prob(float(np.log(T2 / cur)), sig60, h) for h in (60, 120, 250)},
+        },
+        "event_study": None,
+        "provenance": {"prices": "调用方传入 OHLCV（未复权日线）",
+                       "measured_move": "口径计算（1×/2× 测幅；是否到达为已实现数据）",
+                       "gbm": "模型估计（零漂移 GBM）",
+                       "event_study": "引用统计（W 底事件面板 KM）" if panel is not None else "未提供 W 底事件面板，无法估计"},
+    }
+    if panel is not None:
+        p = panel.copy()
+        if "t1_c" not in p.columns:
+            p["t1_c"] = p["t1"].fillna(p["obs"])
+            p["t2_c"] = p["t2"].fillna(p["obs"])
+        out["event_study"] = {
+            "n_panel": int(len(p)),
+            "t1": _panel_km(p, "t1", elapsed, horizon),
+            "t2": _panel_km(p, "t2", elapsed, horizon),
+            "fail": _panel_km(p, "fail", elapsed, horizon),
+        }
+    return out
+
+
 def check_trigger(df: pd.DataFrame, year: int, months: tuple[int, int] = (7, 8),
                   neckline_mode: str = "low", head_mode: str = "high") -> Dict[str, object]:
     """轻量监控入口：只回答“跌到颈线了没”，不跑完整概率模型。
@@ -314,6 +420,8 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--horizon", type=int, default=250)
     ap.add_argument("--json", default=None, help="输出 JSON 路径")
     ap.add_argument("--trigger-only", action="store_true", help="只输出颈线触发状态")
+    ap.add_argument("--pattern", choices=["mtop", "wbottom"], default="mtop", help="双头或双底")
+    ap.add_argument("--anchor-month", type=int, default=None, help="双底锚定月份（默认自动）")
     a = ap.parse_args(argv)
     if a.csv:
         df = pd.read_csv(a.csv, parse_dates=["date"])
@@ -324,7 +432,10 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         ap.error("需要 --symbol 或 --csv")
     panel = pd.read_csv(a.panel) if a.panel else None
     if a.trigger_only:
-        rep = check_trigger(df, a.year)
+        rep = check_trigger(df, a.year) if a.pattern == "mtop" else detect_wbottom(df, a.year, a.anchor_month)
+    elif a.pattern == "wbottom":
+        rep = wbottom_probability(df, a.year, symbol=a.name or a.symbol or "CSV",
+                                  horizon=a.horizon, anchor_month=a.anchor_month, panel=panel)
     else:
         rep = mtop_probability(df, a.year, symbol=a.name or a.symbol or "CSV",
                                horizon=a.horizon, panel=panel)
