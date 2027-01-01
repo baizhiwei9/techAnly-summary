@@ -65,7 +65,7 @@ def render(df: pd.DataFrame, start: Optional[str] = None, end: Optional[str] = N
 
 def _main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="形态提醒中心（预警 / 到位 / 观察 / 失效）")
-    ap.add_argument("--symbol", default=None, help="新浪代码，如 sh000688")
+    ap.add_argument("--symbol", default=None, help="新浪代码：指数如 sh000688，或期货主力连续如 AP0")
     ap.add_argument("--csv", default=None, help="本地 OHLCV CSV（date,open,high,low,close,volume）")
     ap.add_argument("--name", default="", help="打印用名称")
     ap.add_argument("--start", default=None, help="只输出该日之后的提醒（YYYY-MM-DD）")

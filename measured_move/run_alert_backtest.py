@@ -11,10 +11,12 @@ import pandas as pd
 
 warnings.filterwarnings("ignore")
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
 WS = os.environ.get("MMT_WORKSPACE", os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "."))
 sys.path.insert(0, os.path.join(WS, "ak-library"))
 sys.path.insert(0, HERE)
-from akdata_adapter import load_ohlcv
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
 
 PEERS = {"sh000001": "上证指数", "sh000300": "沪深300", "sh000016": "上证50",
          "sz399001": "深证成指", "sz399006": "创业板指", "sh000688": "科创50",
@@ -31,7 +33,22 @@ def _load(sym):
         d = pd.read_csv(p, parse_dates=["date"])
         d = d[(d["date"] >= "2015-01-01") & (d["date"] <= END)].reset_index(drop=True)
         return d
-    return load_ohlcv(sym, "index", "2015-01-01", END, refresh=False)[0]
+    # 兜底：改用仓库内取数入口（本地缓存 + akshare 指数接口，带改名兼容），
+    # 不再依赖仓外的 akdata_adapter。
+    try:
+        from strategies import risk_triptych as RT
+        if CACHE not in RT.CACHE_DIRS:
+            RT.CACHE_DIRS = list(RT.CACHE_DIRS) + [CACHE]
+        df = RT.load_ohlcv(sym)
+    except Exception:
+        df = None
+    if df is None or not len(df):
+        raise FileNotFoundError(
+            f"未找到 {sym} 指数数据：{p}（akshare 指数接口兜底也失败）")
+    d = df.copy()
+    d["date"] = pd.to_datetime(d["date"])
+    d = d[(d["date"] >= "2015-01-01") & (d["date"] <= END)].reset_index(drop=True)
+    return d
 
 
 frames = {s: _load(s) for s in PEERS}
@@ -48,12 +65,17 @@ def first_hit(lo, hi, level, side, start):
     return None
 
 def first_close(close, level, side, start, streak=1):
+    """连续 streak 根收盘越过 level 的确认日偏移（0-based）。
+
+    streak=3 返回第 3 根（确认日），对齐 aklib 的 invalidation_date；
+    首根站回日（reclaim_start）为 确认日 - (streak - 1)。
+    """
     n = len(close); c = 0
     for k in range(start, n):
         ok = (close[k] < level) if side == "down" else (close[k] > level)
         c = c + 1 if ok else 0
         if c >= streak:
-            return k - streak + 1 - start
+            return k - start
     return None
 
 # ------------------------------------------------------------------ M 头
@@ -211,8 +233,8 @@ out = {
              "definition": {
                  "M_alert": "收盘跌破颈线（首次）",
                  "T1/T2/T3": "破位收盘 ∓ 1/2/3×H（W 底为 突破收盘 ± n×H）；盘中触及即算到达",
-                 "M_invalid": "破位后连续 3 根收盘站回颈线上方",
-                 "W_fail1": "突破后单根收盘跌回颈线下方；W_fail3 = 连续 3 根",
+                 "M_invalid": "破位后连续 3 根收盘站回颈线上方（失效日=第 3 根确认日）",
+                 "W_fail1": "突破后单根收盘跌回颈线下方；W_fail3 = 连续 3 根（第 3 根确认日）",
                  "W_pull3(第三底)": "突破后 60 日内 low<=颈线 且收盘>颈线（回踩不破）的首次",
              }},
     "m_top": m_stats,

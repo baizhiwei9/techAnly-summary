@@ -34,6 +34,13 @@ def persistent_homology(
     ``threshold`` 默认取非对角距离中位数，用于给出该尺度下的 β0/β1/β2；
     ``beta1_long`` / ``beta2_long`` 沿用同一口径：
     生存期超过非对角距离 P75 的环 / 二维空腔视为「长寿命结构」。
+
+    注意 ripser 带 ``thresh=tau`` 截断：出生 ≤ tau、死亡 > tau 的类死亡记为
+    ``inf``（输出 ``death=None``、``truncated=True``），其真实寿命未知，
+    ``lifetime`` 只给下界 ``tau - birth``；这类截断类**不计入** ``beta*_long`` /
+    ``long_*`` / ``h2_max_lifetime``（否则会把 tau 之后才死的结构伪造成长寿命）。
+    ``h1_count`` / ``h2_count`` 为阈值内出生的总数（含截断类），
+    ``h1_finite_count`` / ``h2_finite_count`` 为死亡 ≤tau 的有限类数。
     ``maxdim>=2`` 时解析 ripser 的 H2 图并输出 ``h2_*`` / ``beta2_long`` /
     ``top_cavities`` / ``long_cavities``；``maxdim=1`` 时上述字段为空/0。
     """
@@ -55,7 +62,8 @@ def persistent_homology(
     # H2 复杂度随点数爆炸——中证1000（995 只）实测 >10 分钟、3GB 内存，把大盘
     # 技术拆解从 ~5 分钟拖成 21 分钟、拓扑图直接缺图；带阈值 32s 同一份数据。
     # 阈值口径下「死在 tau 之后」的类 ripser 报为 inf（= None），beta2@tau 不受影响；
-    # 但 h2_count / h2_finite_count 变成「阈值内出生」的口径（原来含 tau 之后出生）。
+    # H1/H2 的 count 都变成「阈值内出生」的口径（原来含 tau 之后出生），
+    # 且 inf 类只表示「活过 tau」，不能当作活到 1.2×最大距离来算寿命。
     dgms = ripser(D, distance_matrix=True, maxdim=maxdim, thresh=tau)["dgms"]
     h0 = np.asarray(dgms[0], dtype=float)
     inf0 = int(np.sum(~np.isfinite(h0[:, 1])))
@@ -66,16 +74,17 @@ def persistent_homology(
     holes = []
     for birth, death in h1:
         dinf = not np.isfinite(death)
-        dd = float(dvec.max() * 1.2) if dinf else float(death)
-        life = dd - float(birth)
+        # 截断类的死亡只知 >tau：寿命下界取 tau-birth，不伪造为 1.2×最大距离
+        life = (tau - float(birth)) if dinf else (float(death) - float(birth))
         holes.append({
             "birth": round(float(birth), 4),
             "death": None if dinf else round(float(death), 4),
-            "lifetime": round(life, 4),
+            "lifetime": round(max(0.0, life), 4),
+            "truncated": dinf,
         })
     holes.sort(key=lambda x: x["lifetime"], reverse=True)
-    long_holes = [h for h in holes if h["lifetime"] > p75]
-    finite_h1 = [h for h in holes if h["death"] is not None]
+    long_holes = [h for h in holes if not h["truncated"] and h["lifetime"] > p75]
+    finite_h1 = [h for h in holes if not h["truncated"]]
 
     h2_pairs = []
     cavities = []
@@ -83,17 +92,18 @@ def persistent_homology(
         h2 = np.asarray(dgms[2], dtype=float)
         for birth, death in h2:
             dinf = not np.isfinite(death)
-            dd = float(dvec.max() * 1.2) if dinf else float(death)
-            life = dd - float(birth)
+            life = (tau - float(birth)) if dinf else (float(death) - float(birth))
             h2_pairs.append((float(birth), None if dinf else float(death)))
             cavities.append({
                 "birth": round(float(birth), 4),
                 "death": None if dinf else round(float(death), 4),
-                "lifetime": round(life, 4),
+                "lifetime": round(max(0.0, life), 4),
+                "truncated": dinf,
             })
     cavities.sort(key=lambda x: x["lifetime"], reverse=True)
-    long_cavities = [c for c in cavities if c["lifetime"] > p75]
-    finite_h2 = [c for c in cavities if c["death"] is not None]
+    finite_h2 = [c for c in cavities if not c["truncated"]]
+    long_cavities = [c for c in finite_h2 if c["lifetime"] > p75]
+    h2_max_lifetime = max((c["lifetime"] for c in finite_h2), default=0.0)
     beta2 = sum(
         1 for b, d in h2_pairs
         if b <= tau and (d is None or tau < d)
@@ -116,13 +126,15 @@ def persistent_homology(
         "h0_merge_radius": round(h0_merge_max, 4),
         "h1_count": int(len(holes)),
         "h1_finite_count": int(len(finite_h1)),
+        "h1_truncated_count": int(len(holes) - len(finite_h1)),
         "beta1_long": int(len(long_holes)),
         "long_holes": long_holes[:5],
         "top_holes": holes[:5],
         "h2_count": int(len(cavities)),
         "h2_finite_count": int(len(finite_h2)),
+        "h2_truncated_count": int(len(cavities) - len(finite_h2)),
         "beta2_long": int(len(long_cavities)),
-        "h2_max_lifetime": round(float(cavities[0]["lifetime"]), 4) if cavities else 0.0,
+        "h2_max_lifetime": round(float(h2_max_lifetime), 4),
         "long_cavities": long_cavities[:5],
         "top_cavities": cavities[:5],
     }
