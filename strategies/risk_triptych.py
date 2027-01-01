@@ -345,52 +345,88 @@ def _week_of(dd: pd.DataFrame) -> pd.DataFrame:
     return w
 
 
+# 2027-01-01 大佬：买点标绿+月亮，危险标红+星星，跟缠论买卖点一套图标
+M_BULL, M_BEAR, M_FLAT = "🟢🌙", "🔴⭐", "⚪"
+C_BULL, C_BEAR = "🟢", "🔴"
+
+
 def _chan_cell(ck, prep=None) -> str:
     """缠论一句话：新鲜买卖点 / 阶段简写 / 背驰 / 一买预备。"""
     if not ck or not ck.get("ok"):
         return "—"
     bits = []
+    icon = ""
     bl = [f"{b['tag']} {b['level']:.0f}({b['age']}根前)"
           for b in (ck.get("buy_list") or []) if b.get("fresh")]
     sl = [f"{s['tag']} {s['level']:.0f}({s['age']}根前)"
           for s in (ck.get("sell_list") or []) if s.get("fresh")]
     if bl:
         bits.append("/".join(bl[:2]))
+        icon = M_BULL
     if sl:
         bits.append("/".join(sl[:2]))
+        if not bl:
+            icon = M_BEAR
     if ck.get("div"):
         bits.append(str(ck["div"]))
     if not bits:
-        bits.append(re.sub(r"（.*?）", "", ck.get("stage") or "")[:9] or "—")
+        stage = re.sub(r"（.*?）", "", ck.get("stage") or "")[:9] or "—"
+        st_raw = str(ck.get("stage") or "")
+        if any(k in st_raw for k in ("卖", "中枢下方下跌")):
+            icon = C_BEAR
+        elif "买" in st_raw:
+            icon = C_BULL
+        else:
+            icon = M_FLAT
+        bits.append(stage)
     if prep and prep.get("ok"):
         bits.append("可能一买")
-    return " ".join(bits)
+        icon = M_BULL
+    return (icon + " " if icon else "") + " ".join(bits)
 
 
 def _smc_cell(sk) -> str:
     if not sk or not sk.get("ok"):
         return "—"
-    return _SMC_SHORT.get(sk.get("struct") or "", "—")
+    raw = sk.get("struct") or ""
+    txt = _SMC_SHORT.get(raw, "—")
+    if "多头" in raw:
+        return C_BULL + txt
+    if "空头" in raw:
+        return C_BEAR + txt
+    return M_FLAT + txt
 
 
 def _pat_cell(t: dict, act: list) -> str:
-    """形态格：当前有效形态（已到几×）＋最近一条登记形态。"""
-    out = []
+    """形态格：当前有效形态（已到几×）＋最近一条登记形态；M头破位=🔴⭐，W底已突破=🟢🌙。"""
+    out, seen = [], set()
+
+    def add(icon, txt):
+        if txt in seen:
+            return
+        seen.add(txt)
+        out.append(f"{icon} {txt}")
+
     if act:
         a = act[-1]
         hit = a.get("hit_level") or 0
-        out.append(f"{a['pattern']} {a['break_date'][5:]} " + (f"已{hit}×" if hit else "有效"))
+        ic = M_BEAR if str(a.get("pattern", "")).startswith("M") else M_BULL
+        add(ic, f"{a['pattern']} {a['break_date'][5:]} " + (f"已{hit}×" if hit else "有效"))
     pats = t.get("patterns") or []
     if pats:
         p = pats[-1]
         k = "M头" if p["kind"] == "M" else "W底"
         if p.get("break_date"):
             st = STATE_CN.get(p["state"], p["state"])
-            s = f"{k} {p['break_date'][5:]} {st}"
+            if p["state"] == "已突破·有效":
+                ic = M_BULL
+            elif p["state"] in ("已突破·失效", "已破位·有效"):
+                ic = M_BEAR
+            else:
+                ic = M_FLAT
+            add(ic, f"{k} {p['break_date'][5:]} {st}")
         else:
-            s = f"{k} {p['p1_date'][5:]}-{p['p2_date'][5:]} 未破 {p['neck']:.0f}"
-        if s not in out:
-            out.append(s)
+            add(M_FLAT, f"{k} {p['p1_date'][5:]}-{p['p2_date'][5:]} 未破 {p['neck']:.0f}")
     return "；".join(out) or "—"
 
 
@@ -438,9 +474,13 @@ def matrix_table(symbols=None) -> str:
                 smc = "日%s / 周%s" % (_smc_cell(sd), _smc_cell(sw))
             except Exception:
                 pass
-        ma = f"{t['align'].replace('均线', '')} {t['pos60_pct']:.0f}%"
+        _al = t["align"].replace("均线", "")
+        _ma_ic = M_BULL if _al == "多头排列" else (M_BEAR if _al == "空头排列" else M_FLAT)
+        ma = f"{_ma_ic} {_al} {t['pos60_pct']:.0f}%"
         lines.append("| %s %.0f | %s | %s | %s | %s |" % (name, c, shape, chan, smc, ma))
         n += 1
+    if n:
+        lines.append("标记：🟢🌙 买点/机会（W底已形成）　🔴⭐ 危险/卖点（M头破位、空头排列）　🟢/🔴 偏多/偏空　⚪ 中性")
     return "\n".join(lines) if n else ""
 
 
