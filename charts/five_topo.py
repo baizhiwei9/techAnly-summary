@@ -908,52 +908,92 @@ def _resolve_targets(raws):
         out.append(t)
     return out
 
+def _build_one(t, panel_dir, days):
+    """单个标的的全流程（取成分 → 面板 → topo_calc → 咽喉/状态行）。
+
+    2027-01-02：拆出来供线程池并行跑（5 个标的原为串行，中证1000 一档 ~90s）。
+    返回 dict：{skipped: (raw, why)} 或 {name, T, sg, end_date, choke_line, stat_line}
+    """
+    if t.kind in ("stock", "unknown"):
+        return {"skipped": (t.raw, "无法识别 / 个股无成分股")}
+    name = t.name or t.raw
+    hits = DL.components(t)
+    if not hits:
+        return {"skipped": (name, "取不到成分股")}
+    index_code = t.code if t.kind == "index" else None
+    close_long = None
+    end_date = ""
+    if panel_dir:
+        dates, close = panel_from_csv_dir(panel_dir, hits, days + 1)
+        if dates:
+            end_date = str(dates[-1])
+    else:
+        # 撕裂/聚集判别需要更长历史做分位：取 ~250 天；原图仍只画最后 days 天
+        dates, close_long = DL.close_panel(hits, max(days, 250))
+        if close_long is None:
+            return {"skipped": (name, "成分股日线面板取数失败")}
+        close = close_long.tail(days + 1)
+        if len(close_long.index):
+            end_date = str(close_long.index[-1])
+    T = topo_calc(close, index_code, days)
+    T["names"] = _names(T["codes"])
+    sg = None
+    if close_long is not None and len(close_long) >= 40:
+        sg = _rolling_sync_gap(close_long, win=min(60, days), step=5)
+        # 阵营内外相关走势用更长历史，曲线才有形状
+        T["gap_trend"] = _gap_trend(
+            np.log(close_long / close_long.shift(1)).dropna(), T["diag"]["lab"])
+    T["flow"] = _ricci_flow(close, k=5)
+    _o = np.argsort(T["curv"])[:3]
+    choke = ("[five-topo][choke] %s 咽喉TOP3: %s" % (
+        name, " / ".join("%s %.3f" % (T["names"].get(T["codes"][i], T["codes"][i]),
+                                      T["curv"][i]) for i in _o)))
+    s_word, _, o_word, _, _ = regime(T["agg"], T["mom"])
+    stat = ("[five-topo] %s 成分 %d · 聚合度 %.0f（%s）· 动量 %+.2f（%s）· 簇内%.2f 簇间%.2f"
+            % (name, T["n"], T["agg"], s_word, T["mom"], o_word,
+               T["diag"]["w_in"], T["diag"]["w_out"]))
+    return {"name": name, "T": T, "sg": sg, "end_date": end_date,
+            "choke_line": choke, "stat_line": stat}
+
+
 def build(out=None, panel_dir=None, days=60, targets=None):
     rows = []
     skipped = []
     tg = []                      # (name, sync_gap_seq) 供跨标的池化分位
     _ends = []                   # 各标的数据截止日（YYYYMMDD）
-    for t in targets or []:
-        if t.kind in ("stock", "unknown"):
-            skipped.append((t.raw, "无法识别 / 个股无成分股"))
+
+    _tgts = list(targets or [])
+    # 5 个标的并行算（2027-01-02）：单档 topo_calc ~90s，串行 5 档 ~7 分钟；
+    # ripser/umap/numpy 的 C 内核放 GIL，线程池即可（进程池在这台机上 fork 会被限制）。
+    _w = max(1, min(int(os.environ.get("FIVE_TOPO_WORKERS", "5") or 5), len(_tgts) or 1))
+    _res = [None] * len(_tgts)
+    if _w <= 1 or len(_tgts) <= 1:
+        for i, t in enumerate(_tgts):
+            _res[i] = _build_one(t, panel_dir, days)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        _t0p = __import__("time").time()
+        with ThreadPoolExecutor(max_workers=_w, thread_name_prefix="topo") as ex:
+            futs = [ex.submit(_build_one, t, panel_dir, days) for t in _tgts]
+            for i, f in enumerate(futs):
+                _res[i] = f.result()
+        print("[five-topo] 并行 %d 档（workers=%d）耗时 %.1fs"
+              % (len(_tgts), _w, __import__("time").time() - _t0p), flush=True)
+
+    for r in _res:
+        if r is None:
             continue
-        name = t.name or t.raw
-        hits = DL.components(t)
-        if not hits:
-            skipped.append((name, "取不到成分股"))
+        if "skipped" in r:
+            skipped.append(r["skipped"])
             continue
-        index_code = t.code if t.kind == "index" else None
-        close_long = None
-        if panel_dir:
-            dates, close = panel_from_csv_dir(panel_dir, hits, days + 1)
-            if dates:
-                _ends.append(str(dates[-1]))
-        else:
-            # 撕裂/聚集判别需要更长历史做分位：取 ~250 天；原图仍只画最后 days 天
-            dates, close_long = DL.close_panel(hits, max(days, 250))
-            if close_long is None:
-                skipped.append((name, "成分股日线面板取数失败"))
-                continue
-            close = close_long.tail(days + 1)
-            if len(close_long.index):
-                _ends.append(str(close_long.index[-1]))
-        T = topo_calc(close, index_code, days)
-        T["names"] = _names(T["codes"])
-        if close_long is not None and len(close_long) >= 40:
-            T["sg"] = _rolling_sync_gap(close_long, win=min(60, days), step=5)
-            tg.append((name, T["sg"]))
-            # 阵营内外相关走势用更长历史，曲线才有形状
-            T["gap_trend"] = _gap_trend(
-                np.log(close_long / close_long.shift(1)).dropna(), T["diag"]["lab"])
-        T["flow"] = _ricci_flow(close, k=5)
-        _o = np.argsort(T["curv"])[:3]
-        print("[five-topo][choke] %s 咽喉TOP3: %s" % (
-            name, " / ".join("%s %.3f" % (T["names"].get(T["codes"][i], T["codes"][i]),
-                                          T["curv"][i]) for i in _o)), flush=True)
-        s_word, _, o_word, _, _ = regime(T["agg"], T["mom"])
-        print("[five-topo] %s 成分 %d · 聚合度 %.0f（%s）· 动量 %+.2f（%s）· 簇内%.2f 簇间%.2f"
-              % (name, T["n"], T["agg"], s_word, T["mom"], o_word,
-                 T["diag"]["w_in"], T["diag"]["w_out"]), flush=True)
+        name, T = r["name"], r["T"]
+        if r.get("end_date"):
+            _ends.append(r["end_date"])
+        if r.get("sg") is not None:
+            T["sg"] = r["sg"]
+            tg.append((name, r["sg"]))
+        print(r["choke_line"], flush=True)
+        print(r["stat_line"], flush=True)
         rows.append((name, T))
 
     for raw, why in skipped:
