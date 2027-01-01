@@ -112,3 +112,38 @@ python -m pytest -q tests
 - 回测不是实盘组合回测：没有仓位管理、保证金、涨跌停无法成交、合约乘数/最小变动价位的逐品种精细建模。
 - 样本为当前可交易品种，存在幸存者偏差；已退市/长期不活跃品种未纳入。
 - 不构成投资建议。
+
+## 9. M头概率扩展（mtop_prob）
+
+`mmt/mtop_prob.py` 把双头（M头）从“图形识别”扩展到“测幅满足 + 概率 + 时间分位”，数学内核放在
+`ak-library/aklib/stats/double_top.py`（本仓库只做桥接，依赖方向 measured_move → aklib）：
+
+- 口径：两小时段（默认 7 月、8 月）各自最高点为头；颈线=两头之间最低价（可切收盘/实体）；
+  H=两头均值−颈线；连续 3 根收盘站回颈线=失效。
+- **触发（跌到颈线位置即触发）**：`trigger` 区块给出 `trigger_price`（=颈线）、
+  `first_touch_date`（盘中最低价≤颈线，预警）、`trigger_date`/`trigger_close`（收盘<颈线，确认）、
+  `episodes`（多段触发：每段 `trigger_date / trigger_close / invalidation_date / reclaim_start / bars_active`）、
+  `n_triggers`、`active`（当前是否有效）、`status`（`未触发` / `已触发（有效）` / `已失效后再次触发（第n次，有效）` /
+  `已触发后失效`）、`bars_since_trigger`、`dist_to_trigger_pct`（现价相对触发价）。
+  `check_trigger(df, year)` 只返回触发状态（不跑完整概率模型），`--trigger-only` 供盘中/收盘后批量扫描。
+- **测幅满足（跌破颈线后必输出）**：`measured_move.targets` 同时给
+  `1x`（T1 = 破位收盘 − 1×H）与 `2x`（T2 = 破位收盘 − 2×H）：
+  `target`、`dist_from_break_pct`、`dist_from_now_pct`、`satisfied`（是否已到达）、
+  `hit_date`/`hit_days`（首次到达日与天数）、`extreme_after_break`、`max_move_pct`；
+  顶层 `max_advance_over_H` 给出最大推进相当于几个 H，`status` 直接写“已满足 1 倍/2 倍/尚未到达”。
+- 输出：GBM 首达时间分位与分时点概率（对 1x、2x 各自给 `to_t1_*` / `to_t2_*`、`p_t1_by` /
+  `p_t2_by`、`p_t1_from_now` / `p_t2_from_now`、`cond_quantiles_t1` / `cond_quantiles_t2`）、
+  当前时点的条件概率（已过 N 日）；传入事件面板时给回前高 / T1 / T2 的 KM 无条件与
+  “已过 N 日仍未发生”的条件概率（不传面板则标注“无法估计”，不编造基准）。
+- 用法：
+
+```bash
+python -m measured_move.mmt.mtop_prob --csv data/index/sh000688.csv --year 2026 --name 科创50
+python -m measured_move.mmt.mtop_prob --csv data/index/sh000688.csv --year 2026     --panel output/events_panel.csv --json output/mtop.json
+python -m measured_move.mmt.mtop_prob --csv data/index/sh000688.csv --year 2026 --trigger-only
+python -m measured_move.mmt.mtop_prob --symbol AP0 --year 2026
+```
+
+- 限制：零漂移 GBM 的期望首达时间发散，只报告分位数；当 σ 很大、目标很近时 GBM 会给出偏高的
+  到达概率（未含趋势/漂移），只能作上界参考；事件面板存在幸存者偏差与颈线口径敏感性，
+  条件概率必须与无条件基准、置信区间一起读，不构成投资建议。
