@@ -39,13 +39,24 @@ import numpy as np
 import pandas as pd
 
 
+def _purge_aklib():
+    """清掉 sys.modules 里缓存的 aklib，避免换路径后仍命中旧版模块。"""
+    for k in list(sys.modules):
+        if k == "aklib" or k.startswith("aklib."):
+            del sys.modules[k]
+
+
 def _load_aklib():
-    """优先用已安装的 aklib，其次尝试同级的 ak-library 仓库。"""
+    """优先用已安装的 aklib，其次尝试 AKLIB_PATH / 同级的 ak-library 仓库。
+
+    旧版 aklib 若已在 sys.modules 里缓存（例如环境里装过不含 double_top 的版本），
+    直接再 import 会继续命中旧模块；失败后先清缓存再按候选路径重试。
+    """
     try:
         from aklib.stats import double_top  # type: ignore
         return double_top
     except Exception:
-        pass
+        _purge_aklib()
     cands = [os.environ.get("AKLIB_PATH", "")]
     here = os.path.dirname(os.path.abspath(__file__))
     cands += [
@@ -55,10 +66,16 @@ def _load_aklib():
     ]
     for c in cands:
         if c and os.path.isdir(os.path.join(c, "aklib")):
-            if c not in sys.path:
-                sys.path.insert(0, c)
-            from aklib.stats import double_top  # type: ignore
-            return double_top
+            if c in sys.path:
+                sys.path.remove(c)
+            sys.path.insert(0, c)
+            _purge_aklib()
+            try:
+                from aklib.stats import double_top  # type: ignore
+                return double_top
+            except Exception:
+                _purge_aklib()
+                continue
     raise ImportError(
         "未找到 aklib.stats.double_top：请 pip install 该库，或设置环境变量 AKLIB_PATH 指向 ak-library 仓库"
     )
