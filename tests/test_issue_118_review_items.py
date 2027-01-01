@@ -211,6 +211,11 @@ def test_panel_km_with_stub_lifelines(monkeypatch):
     from measured_move.mmt import mtop_prob as MP
 
     monkeypatch.setitem(sys.modules, "lifelines", types.SimpleNamespace(KaplanMeierFitter=_FakeKM))
+    # 与真实宿主机环境隔离：本用例只验证 lifelines stub 路径，不要求本机已装 aklib。
+    monkeypatch.setattr(MP, "_load_aklib", lambda: types.SimpleNamespace(
+        km_summary=lambda t, ev, horizons=(): {
+            "n": int(len(t)), "events": int(np.sum(ev)),
+            "horizons": {str(h): 0.0 for h in horizons}}))
     p = pd.DataFrame({"tr": [5.0, 20.0, None, None], "obs": [250, 250, 250, 250]})
     res = MP._panel_km(p, "tr", elapsed=10, horizon=250)
     assert "unconditional" in res and "conditional_from_elapsed" in res
