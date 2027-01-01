@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -301,6 +302,148 @@ def alerts_text(symbols=None) -> str:
     return "\n".join(lines) if any_row else ""
 
 
+# --------------------------------------------------------------------------
+# ⑤ 技术预警矩阵（Markdown 表）——2027-01-01 大佬：矩阵图 → Markdown 表，接进日报
+# --------------------------------------------------------------------------
+_SMC_SHORT = {
+    "多头结构 (HH+HL)": "多头",
+    "空头结构 (LH+LL)": "空头",
+    "扩张（高低点同时外扩）": "扩张",
+    "收敛（高低点同时内收）": "收敛",
+}
+
+
+def _chan_mod():
+    """缠论/SMC 计算模块（chanlun.fractal.chan_smc_index）；缺库返回 None。"""
+    try:
+        if REPO and REPO not in sys.path:
+            sys.path.insert(0, REPO)          # 单独跑本脚本时也能 import chanlun
+        from chanlun.fractal import chan_smc_index as C  # type: ignore
+        return C
+    except Exception:
+        return None
+
+
+def _alerts_mod():
+    if _aklib() is None:
+        return None
+    try:
+        from aklib.stats import alerts as AL  # type: ignore
+        return AL
+    except Exception:
+        return None
+
+
+def _week_of(dd: pd.DataFrame) -> pd.DataFrame:
+    """日线 → 周线（W-FRI，只用已收盘周）。"""
+    d = dd.set_index("dt")
+    w = pd.DataFrame({
+        "open": d["open"].resample("W-FRI").first(),
+        "high": d["high"].resample("W-FRI").max(),
+        "low": d["low"].resample("W-FRI").min(),
+        "close": d["close"].resample("W-FRI").last()}).dropna().reset_index()
+    return w
+
+
+def _chan_cell(ck, prep=None) -> str:
+    """缠论一句话：新鲜买卖点 / 阶段简写 / 背驰 / 一买预备。"""
+    if not ck or not ck.get("ok"):
+        return "—"
+    bits = []
+    bl = [f"{b['tag']} {b['level']:.0f}({b['age']}根前)"
+          for b in (ck.get("buy_list") or []) if b.get("fresh")]
+    sl = [f"{s['tag']} {s['level']:.0f}({s['age']}根前)"
+          for s in (ck.get("sell_list") or []) if s.get("fresh")]
+    if bl:
+        bits.append("/".join(bl[:2]))
+    if sl:
+        bits.append("/".join(sl[:2]))
+    if ck.get("div"):
+        bits.append(str(ck["div"]))
+    if not bits:
+        bits.append(re.sub(r"（.*?）", "", ck.get("stage") or "")[:9] or "—")
+    if prep and prep.get("ok"):
+        bits.append("可能一买")
+    return " ".join(bits)
+
+
+def _smc_cell(sk) -> str:
+    if not sk or not sk.get("ok"):
+        return "—"
+    return _SMC_SHORT.get(sk.get("struct") or "", "—")
+
+
+def _pat_cell(t: dict, act: list) -> str:
+    """形态格：当前有效形态（已到几×）＋最近一条登记形态。"""
+    out = []
+    if act:
+        a = act[-1]
+        hit = a.get("hit_level") or 0
+        out.append(f"{a['pattern']} {a['break_date'][5:]} " + (f"已{hit}×" if hit else "有效"))
+    pats = t.get("patterns") or []
+    if pats:
+        p = pats[-1]
+        k = "M头" if p["kind"] == "M" else "W底"
+        if p.get("break_date"):
+            st = STATE_CN.get(p["state"], p["state"])
+            s = f"{k} {p['break_date'][5:]} {st}"
+        else:
+            s = f"{k} {p['p1_date'][5:]}-{p['p2_date'][5:]} 未破 {p['neck']:.0f}"
+        if s not in out:
+            out.append(s)
+    return "；".join(out) or "—"
+
+
+def matrix_table(symbols=None) -> str:
+    """⑤ 技术预警矩阵（Markdown 表）· 五大宽基 —— 形态测幅 / 缠论 / SMC / 均线。
+
+    0 token、纯规则；随日报文本推送（飞书卡片自动转 column_set 表格）。
+    """
+    watch = WATCH if not symbols else [(s, s) for s in symbols]
+    C = _chan_mod()
+    AL = _alerts_mod()
+    try:
+        from chanlun.fractal import y1_watch as Y1  # type: ignore
+    except Exception:
+        Y1 = None
+    lines = ["⑤ 技术预警矩阵（五大宽基｜形态测幅 · 缠论 · SMC · 均线；0 token）",
+             "| 指数 | 形态测幅（M头/W底） | 缠论 日 / 周 | SMC 日 / 周 | 均线 / 60日位 |",
+             "|---|---|---|---|---|"]
+    n = 0
+    for sym, name in watch:
+        df = load_ohlcv(sym)
+        if df is None or len(df) < 120:
+            continue
+        t = tech_view(df, sym)
+        c = float(df["close"].iloc[-1])
+        act = []
+        if AL is not None:
+            try:
+                tail = df.iloc[-420:].reset_index(drop=True)
+                act = AL.active_alerts(tail, start=str(tail["date"].iloc[-260].date()))
+            except Exception:
+                act = []
+        shape = _pat_cell(t, act)
+        chan, smc = "—", "—"
+        if C is not None:
+            try:
+                dd = df.rename(columns={"date": "dt"}) if "date" in df.columns else df
+                cd = C.chan_read(C.bars_of(dd), "day")
+                ww = _week_of(dd)
+                cw = C.chan_read(C.bars_of(ww), "week")
+                prep = Y1.y1_prepare(cd, dd["close"].values, c) if Y1 is not None else None
+                chan = "日 " + _chan_cell(cd, prep) + "；周 " + _chan_cell(cw)
+                sd = C.smc_local(dd, 3, "day")
+                sw = C.smc_local(ww, 2, "week")
+                smc = "日%s / 周%s" % (_smc_cell(sd), _smc_cell(sw))
+            except Exception:
+                pass
+        ma = f"{t['align'].replace('均线', '')} {t['pos60_pct']:.0f}%"
+        lines.append("| %s %.0f | %s | %s | %s | %s |" % (name, c, shape, chan, smc, ma))
+        n += 1
+    return "\n".join(lines) if n else ""
+
+
 def collect(symbols=None) -> list[dict]:
     watch = WATCH if not symbols else [(s, s) for s in symbols]
     out = []
@@ -334,6 +477,9 @@ def section_text(symbols=None, llm: bool = False) -> str:
     at = alerts_text(symbols)
     if at:
         L.append(at)
+    mt = matrix_table(symbols)
+    if mt:
+        L.append(mt)
     return "\n".join(L)
 
 
