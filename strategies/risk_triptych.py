@@ -444,10 +444,11 @@ def _pat_cell(t: dict, act: list, asof: str | None = None, window_days: int = 90
     return "；".join(out) or "—"
 
 
-def matrix_table(symbols=None) -> str:
+def matrix_table(symbols=None, dfs=None) -> str:
     """⑤ 技术预警矩阵（Markdown 表）· 五大宽基 —— 形态测幅 / 缠论 / SMC / 均线。
 
     0 token、纯规则；随日报文本推送（飞书卡片自动转 column_set 表格）。
+    dfs: 可选 {symbol: DataFrame} 数据注入（应用层取好数传进来，库不自取数）。
     """
     watch = WATCH if not symbols else [(s, s) for s in symbols]
     C = _chan_mod()
@@ -461,9 +462,13 @@ def matrix_table(symbols=None) -> str:
              "|---|---|---|---|---|"]
     n = 0
     for sym, name in watch:
-        df = load_ohlcv(sym)
+        df = (dfs or {}).get(sym) if dfs else None
+        if df is None:
+            df = load_ohlcv(sym)
         if df is None or len(df) < 120:
             continue
+        if "date" not in df.columns and "dt" in df.columns:
+            df = df.rename(columns={"dt": "date"})
         t = tech_view(df, sym)
         c = float(df["close"].iloc[-1])
         act = []
@@ -513,9 +518,29 @@ def collect(symbols=None) -> list[dict]:
     return out
 
 
-def section_text(symbols=None, llm: bool = False) -> str:
-    """日报用：只给 ⑤ 技术预警矩阵（2027-01-01 大佬：②③④ 啰嗦的删掉，只留这张表）。"""
-    return matrix_table(symbols)
+def section_text(symbols=None, llm: bool = False, matrix_only: bool = False) -> str:
+    """三派文本（通用库能力）。应用层要「只留矩阵表」时传 matrix_only=True。"""
+    if matrix_only:
+        return matrix_table(symbols)
+    facts = collect(symbols)
+    if not facts:
+        return ""
+    asof = facts[0]["asof"]
+    L = [f"【风险三派｜截至 {asof}】技术派=规则引擎(0 token) / 金融数学派=统计内核(0 token) / "
+         f"大模型派=按需(消耗 token，默认关)"]
+    L.append("② 金融数学派（GBM 首达 / OU 半衰期；纯数值，不消耗模型）")
+    for f in facts:
+        L.append("  " + math_line(f["name"], f["math"]))
+    lv = llm_view(facts, enable=llm)
+    L.append("③ 大模型派（LLM 叙事/情景；消耗 token，默认关闭）")
+    L.append(f"  {lv['note']}；prompt 约 {lv['tokens_est']} tokens，开启用 --llm-prompt 查看")
+    at = alerts_text(symbols)
+    if at:
+        L.append(at)
+    mt = matrix_table(symbols)
+    if mt:
+        L.append(mt)
+    return "\n".join(L)
 
 
 def main():
