@@ -466,7 +466,6 @@ def section_text(symbols=None, llm: bool = False) -> str:
     L = [f"【风险三派｜截至 {asof}】技术派=规则引擎(0 token) / 金融数学派=统计内核(0 token) / "
          f"大模型派=按需(消耗 token，默认关)"]
     # ① 技术派逐指数长文字 → 已删（2027-01-01 大佬：删 ①，留 ⑤ 表）
-    L.append("① 技术派：见 ⑤ 技术预警矩阵（五大宽基）")
     L.append("② 金融数学派（GBM 首达 / OU 半衰期；纯数值，不消耗模型）")
     for f in facts:
         L.append("  " + math_line(f["name"], f["math"]))
