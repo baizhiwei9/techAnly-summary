@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""风险三派（Risk Triptych）：挂在「大盘技术拆解」的风险栏目下的三层视角。
+
+  ① 技术派     —— 纯技术分析（形态/均线/关键位/缠论位），规则引擎，**0 模型成本**
+  ② 金融数学派 —— 纯统计（GBM 首达、OU 半衰期、事件概率），数值计算，**0 模型成本**
+  ③ 大模型派   —— LLM 叙事/情景，**按需调用、消耗 token**，默认关闭（只备好 prompt）
+
+边界：
+  * 本模块不产生价格预测；所有数字来自本地/远端 OHLCV 与 aklib 计算，可复现。
+  * 技术派 → 技术分析类（与「大盘技术拆解」「期权/量价」同属规则引擎，不烧模型）；
+    金融数学派 → 统计内核（aklib.stats.double_top）；
+    大模型派 → 只有显式 --llm 时才向外发 prompt（token 计费在调用方）。
+
+用法：
+  python3 strategies/risk_triptych.py --text          # 文本块（供日报拼接）
+  python3 strategies/risk_triptych.py --json          # 结构化结果
+  python3 strategies/risk_triptych.py --llm-prompt    # 打印大模型派 prompt（不调用）
+  python3 strategies/risk_triptych.py --symbols sh000688,sh000300
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+import pandas as pd
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+
+WATCH = [
+    ("sh000001", "上证指数"),
+    ("sh000300", "沪深300"),
+    ("sh000905", "中证500"),
+    ("sh000852", "中证1000"),
+    ("sz399006", "创业板指"),
+    ("sh000688", "科创50"),
+]
+
+CACHE_DIRS = [
+    os.environ.get("RISK_TRIPTYCH_CACHE", ""),
+    os.environ.get("MMT_CACHE_DIR", ""),
+    os.path.join(REPO, "measured_move", "data", "cache"),
+    os.path.join(os.path.dirname(REPO), "data", "cache"),
+    "/workspace/data/cache",
+]
+
+STATE_CN = {
+    "已破位·有效": "破位有效", "已破位·失效": "破位已失效", "未破位": "未破位",
+    "未破位·已破坏": "未破位·形态破坏", "已突破·有效": "突破有效",
+    "已突破·失效": "突破已失效", "未突破": "未突破", "未突破·已破底": "未突破·已破底",
+}
+
+
+# --------------------------------------------------------------------------
+# 取数
+# --------------------------------------------------------------------------
+def load_ohlcv(symbol: str) -> pd.DataFrame | None:
+    for d in CACHE_DIRS:
+        if not d or not os.path.isdir(d):
+            continue
+        for pat in (f"{symbol}_index.csv", f"{symbol}.csv", f"{symbol}_daily.csv"):
+            p = os.path.join(d, pat)
+            if os.path.exists(p):
+                df = pd.read_csv(p, parse_dates=["date"]).sort_values("date")
+                return df.reset_index(drop=True)
+    try:  # 兜底：akshare 指数日线（与本地缓存同口径）
+        import akshare as ak
+        df = ak.stock_zh_index_daily(symbol=symbol)
+        df["date"] = pd.to_datetime(df["date"])
+        return df.sort_values("date").reset_index(drop=True)
+    except Exception:
+        return None
+
+
+def _aklib():
+    try:
+        from aklib.stats import double_top as dt  # type: ignore
+        return dt
+    except Exception:
+        for c in (os.path.join(os.path.dirname(REPO), "ak-library"), "/workspace/ak-library"):
+            if os.path.isdir(os.path.join(c, "aklib")):
+                if c not in sys.path:
+                    sys.path.insert(0, c)
+                from aklib.stats import double_top as dt  # type: ignore
+                return dt
+    return None
+
+
+# --------------------------------------------------------------------------
+# ① 技术派（规则引擎，0 模型成本）
+# --------------------------------------------------------------------------
+def tech_view(df: pd.DataFrame, symbol: str) -> dict:
+    dt = _aklib()
+    c = float(df["close"].iloc[-1])
+    n = len(df)
+    ma = {k: (float(df["close"].rolling(k).mean().iloc[-1]) if n >= k else float("nan"))
+          for k in (20, 60, 200)}
+    if c < ma[20] < ma[60] < ma[200]:
+        align = "空头排列"
+    elif c > ma[20] > ma[60] > ma[200]:
+        align = "多头排列"
+    else:
+        align = "均线交织"
+    r20 = c / float(df["close"].iloc[-21]) - 1.0 if n > 21 else float("nan")
+    hi60 = float(df["high"].iloc[-60:].max())
+    lo60 = float(df["low"].iloc[-60:].min())
+    out = {
+        "close": c, "ma20": ma[20], "ma60": ma[60], "ma200": ma[200],
+        "align": align, "ret20_pct": r20 * 100.0,
+        "hi60": hi60, "lo60": lo60,
+        "pos60_pct": (c - lo60) / (hi60 - lo60) * 100.0 if hi60 > lo60 else float("nan"),
+        "patterns": [],
+    }
+    if dt is not None and n > 120:
+        tail = df.iloc[-260:].reset_index(drop=True)   # 60 日等待 + 20 日极值窗口已够
+        start = str((tail["date"].iloc[-1] - pd.Timedelta(days=200)).date())
+        try:
+            rows = dt.pattern_ledger(tail, kind="both", start=start)
+        except Exception:
+            rows = []
+        for r in rows[-3:]:
+            out["patterns"].append({
+                "kind": r["kind"], "p1_date": r["p1_date"], "p2_date": r["p2_date"],
+                "gap_bars": r["gap_bars"], "neck": float(r["neck"]),
+                "break_date": r["break_date"], "state": r["state"],
+                "dist_neck_pct": (c / float(r["neck"]) - 1.0) * 100.0,
+                "trigger_date": (r["episodes"][0]["trigger_date"] if r["episodes"] else None),
+                "invalidation_date": (r["episodes"][-1]["invalidation_date"]
+                                      if r["episodes"] else None),
+            })
+    return out
+
+
+def tech_line(name: str, t: dict) -> str:
+    pat = []
+    for p in t["patterns"]:
+        k = "M头" if p["kind"] == "M" else "W底"
+        ev = f"{p['break_date'][5:]}" if p["break_date"] else "未确认"
+        pat.append(f"{k} {p['p1_date'][5:]}–{p['p2_date'][5:]}（间隔{p['gap_bars']}日）"
+                   f"颈线{p['neck']:.1f} {ev} {STATE_CN.get(p['state'], p['state'])}"
+                   f"（距颈线{p['dist_neck_pct']:+.1f}%）")
+    p_txt = "；".join(pat) if pat else "近200日无登记形态"
+    return (f"{name} {t['close']:.1f}｜{t['align']}（MA20 {t['ma20']:.1f}/MA60 {t['ma60']:.1f}"
+            f"/MA200 {t['ma200']:.1f}）｜20日{t['ret20_pct']:+.1f}% 60日区间位置"
+            f"{t['pos60_pct']:.0f}%｜{p_txt}")
+
+
+# --------------------------------------------------------------------------
+# ② 金融数学派（纯统计，0 模型成本）
+# --------------------------------------------------------------------------
+def math_view(df: pd.DataFrame) -> dict:
+    dt = _aklib()
+    if dt is None:
+        return {}
+    close = df["close"].astype(float)
+    ret = np.log(close).diff().dropna()
+    sd20 = float(ret.iloc[-20:].std(ddof=1)) if len(ret) >= 20 else float("nan")   # 日频 sigma
+    sd60 = float(ret.iloc[-60:].std(ddof=1)) if len(ret) >= 60 else float("nan")
+    c = float(close.iloc[-1])
+    hi60 = float(df["high"].iloc[-60:].max())
+    lo60 = float(df["low"].iloc[-60:].min())
+    out = {
+        "sigma20_daily": sd20, "sigma60_daily": sd60,
+        "sigma20_ann": sd20 * np.sqrt(252.0), "sigma60_ann": sd60 * np.sqrt(252.0),
+        "p_break_lo60_60d": dt.gbm_hit_prob(np.log(lo60 / c), sd20, 60, direction=-1),
+        "p_hit_hi60_60d": dt.gbm_hit_prob(np.log(hi60 / c), sd20, 60, direction=1),
+        "p_break_lo60_250d": dt.gbm_hit_prob(np.log(lo60 / c), sd20, 250, direction=-1),
+        "p_hit_hi60_250d": dt.gbm_hit_prob(np.log(hi60 / c), sd20, 250, direction=1),
+        "lo60": lo60, "hi60": hi60,
+    }
+    try:
+        ou = dt.ar1_ou(np.log(close.iloc[-500:].to_numpy()), n_boot=200)
+        out.update({"ou_half_life": float(ou.get("half_life_days", float("nan"))),
+                    "ou_adf_p": float(ou.get("adf_p", float("nan"))),
+                    "ou_significant": bool(ou.get("significant_5pct", False))})
+    except Exception:
+        pass
+    return out
+
+
+def math_line(name: str, m: dict) -> str:
+    if not m:
+        return f"{name} 统计层不可用（缺 aklib 或样本）"
+    hl = m.get("ou_half_life", float("nan"))
+    adf = m.get("ou_adf_p", float("nan"))
+    sig = "显著" if m.get("ou_significant") else "不显著，仅点估计"
+    hl_s = f"{hl:.0f}日" if np.isfinite(hl) else "不适用"
+    return (f"{name} σ20年化 {m['sigma20_ann']*100:.1f}%｜60日跌破60日低点{m['lo60']:.0f} "
+            f"{m['p_break_lo60_60d']*100:.0f}%、站上60日高点{m['hi60']:.0f} "
+            f"{m['p_hit_hi60_60d']*100:.0f}%（250日 {m['p_break_lo60_250d']*100:.0f}%/"
+            f"{m['p_hit_hi60_250d']*100:.0f}%）｜OU 半衰期 {hl_s}（ADF p={adf:.2f}，{sig}）")
+
+
+# --------------------------------------------------------------------------
+# ③ 大模型派（按需调用，消耗 token）
+# --------------------------------------------------------------------------
+def build_llm_prompt(facts: list[dict]) -> str:
+    lines = ["你是A股大盘风险审视助手。只根据下列事实写3条要点，不预测点位，不给买卖建议；"
+             "每条≤40字，并标出与技术派/金融数学派的分歧点。", ""]
+    for f in facts:
+        t, m = f["tech"], f["math"]
+        lines.append(f"- {f['name']}：收{t['close']:.1f}，{t['align']}，20日{t['ret20_pct']:+.1f}%，"
+                     f"60日区间位置{t['pos60_pct']:.0f}%；"
+                     + ("；".join(f"{p['kind']} {p['state']} 颈线{p['neck']:.1f}" for p in t["patterns"])
+                        or "无形态")
+                     + f"；σ20={m.get('sigma20_ann', float('nan'))*100:.0f}%，"
+                     f"60日下破概率{m.get('p_break_lo60_60d', float('nan'))*100:.0f}%")
+    return "\n".join(lines)
+
+
+def llm_view(facts: list[dict], enable: bool = False) -> dict:
+    """默认不调用模型；enable=True 时由调用方注入 LLM（本模块不内置任何 key）。"""
+    prompt = build_llm_prompt(facts)
+    return {"enabled": bool(enable), "prompt": prompt, "tokens_est": max(1, len(prompt) // 2),
+            "note": "未启用（需显式开启并消耗 token）" if not enable else "已启用"}
+
+
+# --------------------------------------------------------------------------
+# 汇总
+# --------------------------------------------------------------------------
+def collect(symbols=None) -> list[dict]:
+    watch = WATCH if not symbols else [(s, s) for s in symbols]
+    out = []
+    for sym, name in watch:
+        df = load_ohlcv(sym)
+        if df is None or len(df) < 60:
+            continue
+        t = tech_view(df, sym)
+        m = math_view(df)
+        out.append({"symbol": sym, "name": name, "asof": str(df["date"].iloc[-1].date()),
+                    "tech": t, "math": m})
+    return out
+
+
+def section_text(symbols=None, llm: bool = False) -> str:
+    facts = collect(symbols)
+    if not facts:
+        return ""
+    asof = facts[0]["asof"]
+    L = [f"【风险三派｜截至 {asof}】技术派=规则引擎(0 token) / 金融数学派=统计内核(0 token) / "
+         f"大模型派=按需(消耗 token，默认关)"]
+    L.append("① 技术派（形态·均线·关键位；技术分析类，不消耗模型）")
+    for f in facts:
+        L.append("  " + tech_line(f["name"], f["tech"]))
+    L.append("② 金融数学派（GBM 首达 / OU 半衰期；纯数值，不消耗模型）")
+    for f in facts:
+        L.append("  " + math_line(f["name"], f["math"]))
+    lv = llm_view(facts, enable=llm)
+    L.append("③ 大模型派（LLM 叙事/情景；消耗 token，默认关闭）")
+    L.append(f"  {lv['note']}；prompt 约 {lv['tokens_est']} tokens，开启用 --llm-prompt 查看")
+    return "\n".join(L)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--symbols", default="")
+    ap.add_argument("--text", action="store_true")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--llm-prompt", action="store_true")
+    a = ap.parse_args()
+    syms = [s.strip() for s in a.symbols.split(",") if s.strip()] or None
+    if a.llm_prompt:
+        print(build_llm_prompt(collect(syms)))
+        return
+    if a.json:
+        print(json.dumps(collect(syms), ensure_ascii=False, indent=1, default=str))
+        return
+    print(section_text(syms))
+
+
+if __name__ == "__main__":
+    main()

@@ -154,3 +154,16 @@ python -m measured_move.mmt.mtop_prob --symbol AP0 --year 2026
 - 限制：零漂移 GBM 的期望首达时间发散，只报告分位数；当 σ 很大、目标很近时 GBM 会给出偏高的
   到达概率（未含趋势/漂移），只能作上界参考；事件面板存在幸存者偏差与颈线口径敏感性，
   条件概率必须与无条件基准、置信区间一起读，不构成投资建议。
+
+## 10. 形态台账（pattern_ledger / mmt.ledger）与 Risk 三派
+
+- **全量台账**：`mmt.ledger` 调用 `aklib.stats.pattern_ledger`，把区间内所有 M 头 / W 底 一起登记
+  （不再只挑一个锚定形态）：两点、间隔（默认 5~60 交易日）、颈线、触发、失效、T1/T2 达成与当前状态；
+  9/11–9/14 这种回抽 2.65% 的浅双底按 3% 深度阈值不算形态，8 月未突破即破底的 W 底照登不误。
+  ```bash
+  python -m measured_move.mmt.ledger --csv data/index/sh000688.csv --start 2026-06-01 --end 2026-12-31
+  python -m measured_move.mmt.ledger --csv data/index/sh000688.csv --start 2026-06-01 --json output/pattern_ledger.json
+  ```
+- **风险三派**（`strategies/risk_triptych.py`，由 `strategies/market_tech_daily.py` 追加到日报风险栏目后）：
+  ① 技术派＝形态台账/均线/关键位（规则引擎，0 token）；② 金融数学派＝GBM 首达 + OU 半衰期（纯数值，0 token）；
+  ③ 大模型派＝LLM 叙事（默认关闭，只备 prompt，`--llm-prompt` 查看，约 359 tokens/次）。
