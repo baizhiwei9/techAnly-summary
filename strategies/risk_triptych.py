@@ -81,17 +81,36 @@ def load_ohlcv(symbol: str) -> pd.DataFrame | None:
         return None
 
 
+def _purge_aklib():
+    """清掉 sys.modules 里缓存的 aklib，避免换路径后仍命中旧版模块。"""
+    for k in list(sys.modules):
+        if k == "aklib" or k.startswith("aklib."):
+            del sys.modules[k]
+
+
 def _aklib():
     try:
         from aklib.stats import double_top as dt  # type: ignore
         return dt
     except Exception:
-        for c in (os.path.join(os.path.dirname(REPO), "ak-library"), "/workspace/ak-library"):
-            if os.path.isdir(os.path.join(c, "aklib")):
-                if c not in sys.path:
-                    sys.path.insert(0, c)
+        _purge_aklib()
+    cands = [
+        os.environ.get("AKLIB_PATH", ""),
+        os.path.join(os.path.dirname(REPO), "ak-library"),
+        "/workspace/ak-library",
+    ]
+    for c in cands:
+        if c and os.path.isdir(os.path.join(c, "aklib")):
+            if c in sys.path:
+                sys.path.remove(c)
+            sys.path.insert(0, c)
+            _purge_aklib()
+            try:
                 from aklib.stats import double_top as dt  # type: ignore
                 return dt
+            except Exception:
+                _purge_aklib()
+                continue
     return None
 
 
