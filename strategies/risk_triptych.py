@@ -258,6 +258,49 @@ def llm_view(facts: list[dict], enable: bool = False) -> dict:
 # --------------------------------------------------------------------------
 # 汇总
 # --------------------------------------------------------------------------
+def alerts_text(symbols=None) -> str:
+    """④ 提醒（2027-01-01）：把形态台账翻成提醒 —— 当前有效 + 近 30 个交易日触发过的。
+
+    例：``科创50 有效 M头 07-16（已到2×，下一档 T3 855.2，失效线 1913.8，114 日）｜
+    近30日：W底 11-30 突破→12-15 失效``
+    """
+    if _triptych() is None:
+        return ""
+    try:
+        from aklib.stats import alerts as AL  # type: ignore
+    except Exception:
+        return ""
+    watch = WATCH if not symbols else [(s, s) for s in symbols]
+    lines = ["④ 提醒（预警 / 到位 / 第三底 / 失效；不消耗模型）"]
+    any_row = False
+    for sym, name in watch:
+        df = load_ohlcv(sym)
+        if df is None or len(df) < 260:
+            continue
+        tail = df.iloc[-420:].reset_index(drop=True)
+        d0 = str(tail["date"].iloc[-260].date())
+        dscan = str(tail["date"].iloc[-130].date())     # 形态第一点可早于提醒日
+        d1 = str(tail["date"].iloc[-35].date())
+        try:
+            act = AL.active_alerts(tail, start=d0)
+            tl = [a for a in AL.alert_timeline(tail, start=dscan) if a["date"] >= d1]
+        except Exception:
+            continue
+        any_row = True
+        if act:
+            a = act[-1]                              # 只要最新一条，避免同一指数刷屏
+            seg = (f"{a['pattern']} {a['break_date'][5:]} {a['level']}（已到 {a['hit_level']}×，"
+                   + (f"下一档 {a['next_target']['level']} {a['next_target']['target']}"
+                      if a.get("next_target") else "三档已到")
+                   + f"，失效线 {a['invalid_line']}，{a['since_days']} 日）"
+                   + (f"；另有 {len(act)-1} 条更早形态仍有效" if len(act) > 1 else ""))
+        else:
+            seg = "无有效提醒"
+        recent = "；".join(f"{a['text'].split('：')[0]} {a['date'][5:]}" for a in tl[-3:])
+        lines.append(f"  {name} {seg}" + (f"｜近 30 日：{recent}" if recent else ""))
+    return "\n".join(lines) if any_row else ""
+
+
 def collect(symbols=None) -> list[dict]:
     watch = WATCH if not symbols else [(s, s) for s in symbols]
     out = []
@@ -288,6 +331,9 @@ def section_text(symbols=None, llm: bool = False) -> str:
     lv = llm_view(facts, enable=llm)
     L.append("③ 大模型派（LLM 叙事/情景；消耗 token，默认关闭）")
     L.append(f"  {lv['note']}；prompt 约 {lv['tokens_est']} tokens，开启用 --llm-prompt 查看")
+    at = alerts_text(symbols)
+    if at:
+        L.append(at)
     return "\n".join(L)
 
 
