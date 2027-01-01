@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import sys
@@ -35,6 +36,7 @@ import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+logger = logging.getLogger(__name__)
 
 # 五大宽基（2027-01-01 大佬：上证指数不用，只留五个宽基）
 WATCH = [
@@ -72,12 +74,19 @@ def load_ohlcv(symbol: str) -> pd.DataFrame | None:
             if os.path.exists(p):
                 df = pd.read_csv(p, parse_dates=["date"]).sort_values("date")
                 return df.reset_index(drop=True)
-    try:  # 兜底：akshare 指数日线（与本地缓存同口径）
+    try:  # 兜底：akshare 指数日线（与本地缓存同口径；走仓库兼容层处理 1.20+ 改名）
         import akshare as ak
-        df = ak.stock_zh_index_daily(symbol=symbol)
+        try:
+            from misc.core.ak_compat import ak_call
+        except Exception:
+            if REPO not in sys.path:
+                sys.path.insert(0, REPO)          # 单独跑本脚本时也能 import misc
+            from misc.core.ak_compat import ak_call
+        df = ak_call(ak, "stock_zh_index_daily", symbol=symbol)
         df["date"] = pd.to_datetime(df["date"])
         return df.sort_values("date").reset_index(drop=True)
-    except Exception:
+    except Exception as exc:
+        logger.warning("risk_triptych.load_ohlcv(%s) 取数失败：%s", symbol, exc)
         return None
 
 
@@ -389,9 +398,12 @@ def _chan_cell(ck, prep=None) -> str:
     if ck.get("div"):
         bits.append(str(ck["div"]))
     if not bits:
-        stage = re.sub(r"（.*?）", "", ck.get("stage") or "")[:9] or "—"
         st_raw = str(ck.get("stage") or "")
-        if any(k in st_raw for k in ("卖", "中枢下方下跌")):
+        stage = re.sub(r"（.*?）", "", st_raw)[:9] or "—"
+        # 先判中性阶段：『上升/下跌笔中·无买卖点』含“卖”字，不能按买卖点子串误判为偏空
+        if "无买卖点" in st_raw:
+            icon = M_FLAT
+        elif any(k in st_raw for k in ("卖", "中枢下方下跌")):
             icon = C_BEAR
         elif "买" in st_raw:
             icon = C_BULL
@@ -400,7 +412,8 @@ def _chan_cell(ck, prep=None) -> str:
         bits.append(stage)
     if prep and prep.get("ok"):
         bits.append("可能一买")
-        icon = M_BULL
+        if not sl:                        # 有新鲜卖点时不让买点图标覆盖风险提示
+            icon = M_BULL
     return (icon + " " if icon else "") + " ".join(bits)
 
 
@@ -444,7 +457,16 @@ def _pat_cell(t: dict, act: list, asof: str | None = None, window_days: int = 90
         hit = a.get("hit_level") or 0
         ic = M_BEAR if str(a.get("pattern", "")).startswith("M") else M_BULL
         add(ic, f"{a['pattern']} {a['break_date'][5:]} " + (f"已{hit}×" if hit else "有效"))
-    pats = [p for p in (t.get("patterns") or []) if recent(p.get("break_date") or p.get("p2_date"))]
+    pats = []
+    for p in (t.get("patterns") or []):
+        if not recent(p.get("break_date") or p.get("p2_date")):
+            continue
+        if not p.get("break_date"):
+            st = str(p.get("state") or "")
+            # 未触发形态只保留仍有效的『未破位/未突破』；已破坏/已破底属作废形态，不提示
+            if st and st not in ("未破位", "未突破"):
+                continue
+        pats.append(p)
     if pats:
         p = pats[-1]
         k = "M头" if p["kind"] == "M" else "W底"

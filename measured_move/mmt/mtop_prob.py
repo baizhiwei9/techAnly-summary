@@ -169,8 +169,12 @@ def _target_hit(d: pd.DataFrame, bi: int, target: float, direction: str = "down"
 def _panel_km(p: pd.DataFrame, col: str, elapsed: int, horizon: int,
               horizons: Sequence[int] = (20, 60, 120, 250)) -> Dict[str, object]:
     """从事件面板求某列（t1/t2/tr）的无条件 KM 与‘已过 elapsed 日’条件概率。"""
+    try:
+        from lifelines import KaplanMeierFitter
+    except ImportError as exc:
+        raise ImportError(
+            "事件面板 KM 概率需要 lifelines（pip install lifelines）") from exc
     dt = _load_aklib()
-    from lifelines import KaplanMeierFitter
 
     if col == "tr":
         t = (p["t_rec"] if "t_rec" in p.columns else p["tr"]).astype(float)
@@ -449,7 +453,7 @@ def add_to_measured_move() -> None:
 
 def _main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="M头概率报告（measured_move 扩展）")
-    ap.add_argument("--symbol", default=None, help="新浪主力连续代码，如 AP0")
+    ap.add_argument("--symbol", default=None, help="新浪代码：指数如 sh000688，或期货主力连续如 AP0")
     ap.add_argument("--csv", default=None, help="本地 OHLCV CSV（date,open,high,low,close,volume）")
     ap.add_argument("--panel", default=None, help="事件面板 CSV（build_event_panel 产出）")
     ap.add_argument("--year", type=int, default=2026)

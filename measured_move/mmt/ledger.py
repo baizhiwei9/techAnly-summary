@@ -68,7 +68,7 @@ def scan(df: pd.DataFrame, start: Optional[str] = None, end: Optional[str] = Non
 
 def _main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="形态台账（M头 / W底 全量登记）")
-    ap.add_argument("--symbol", default=None, help="新浪代码，如 sh000688 / AP0")
+    ap.add_argument("--symbol", default=None, help="新浪代码：指数如 sh000688，或期货主力连续如 AP0")
     ap.add_argument("--csv", default=None, help="本地 OHLCV CSV（date,open,high,low,close,volume）")
     ap.add_argument("--start", default=None, help="只登记第一点不早于该日（YYYY-MM-DD）")
     ap.add_argument("--end", default=None)

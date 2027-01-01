@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from pathlib import Path
 from typing import Optional
@@ -11,6 +12,26 @@ CACHE_DIR = Path(os.environ.get("MMT_CACHE_DIR", Path(__file__).resolve().parent
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 OHLCV = ["date", "open", "high", "low", "close", "volume", "hold"]
+
+_INDEX_CODE_RE = re.compile(r"^(sh|sz)\d{6}$", re.IGNORECASE)
+
+
+def is_index_code(symbol: str) -> bool:
+    """sh/sz + 6 位数字的指数代码（如 sh000688），新浪指数接口口径。"""
+    return bool(_INDEX_CODE_RE.match(str(symbol or "")))
+
+
+def _fetch_index_daily(ak, symbol: str) -> pd.DataFrame:
+    """新浪指数日线；经 misc.core.ak_compat 兼容 akshare 1.20+ 接口改名。"""
+    try:
+        from misc.core.ak_compat import ak_call
+        return ak_call(ak, "stock_zh_index_daily", symbol=symbol)
+    except ImportError:
+        fn = (getattr(ak, "stock_zh_index_daily", None)
+              or getattr(ak, "index_zh_daily_sina", None))
+        if fn is None:
+            raise AttributeError("akshare 未提供接口 stock_zh_index_daily / index_zh_daily_sina")
+        return fn(symbol=symbol)
 
 
 def normalize(df: pd.DataFrame) -> pd.DataFrame:
@@ -34,18 +55,19 @@ def normalize(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def fetch_daily(symbol: str, start: str = "2018-01-01", refresh: bool = False) -> pd.DataFrame:
-    """Fetch a Sina main-continuous daily series, cached as CSV.
+    """Fetch a Sina daily series, cached as CSV.
 
-    The series is the exchange-published *main continuous* contract.  It is not
-    back-adjusted; roll jumps are retained.  The backtest charges an explicit
-    roll cost instead of pretending the jump is tradable alpha.
+    ``sh/sz + 6 位数字``（如 sh000688）走新浪指数日线；其余代码按期货主力连续
+    合约取 ``futures_zh_daily_sina``。期货序列是交易所 *main continuous* 合约，
+    未做复权，换月跳空保留（回测显式计换月成本）。
     """
     cache = CACHE_DIR / f"{symbol}_daily.csv"
     if cache.exists() and not refresh:
         df = pd.read_csv(cache, parse_dates=["date"])
     else:
         import akshare as ak
-        raw = ak.futures_zh_daily_sina(symbol=symbol)
+        raw = (_fetch_index_daily(ak, symbol) if is_index_code(symbol)
+               else ak.futures_zh_daily_sina(symbol=symbol))
         df = normalize(raw)
         df.to_csv(cache, index=False)
     df = df[df["date"] >= pd.Timestamp(start)].reset_index(drop=True)

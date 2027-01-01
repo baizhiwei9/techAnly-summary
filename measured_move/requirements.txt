@@ -4,3 +4,5 @@ matplotlib>=3.7
 pillow>=10.0
 akshare>=1.14
 pytest>=8.0
+# 事件面板 KM 概率（mtop_prob --panel）
+lifelines>=0.27
