@@ -6,6 +6,9 @@
   ② 金融数学派 —— 纯统计（GBM 首达、OU 半衰期、事件概率），数值计算，**0 模型成本**
   ③ 大模型派   —— LLM 叙事/情景，**按需调用、消耗 token**，默认关闭（只备好 prompt）
 
+三派的**权威登记表**在 AK Library：``aklib.risk.triptych``（``catalog()`` / ``summary()``
+/ ``build_llm_prompt()``），本脚本只负责把三派渲染成日报的一页文本；缺 aklib 时退回本地口径。
+
 边界：
   * 本模块不产生价格预测；所有数字来自本地/远端 OHLCV 与 aklib 计算，可复现。
   * 技术派 → 技术分析类（与「大盘技术拆解」「期权/量价」同属规则引擎，不烧模型）；
@@ -16,6 +19,7 @@
   python3 strategies/risk_triptych.py --text          # 文本块（供日报拼接）
   python3 strategies/risk_triptych.py --json          # 结构化结果
   python3 strategies/risk_triptych.py --llm-prompt    # 打印大模型派 prompt（不调用）
+  python3 strategies/risk_triptych.py --catalog       # 打印三派登记表（模块×派别）
   python3 strategies/risk_triptych.py --symbols sh000688,sh000300
 """
 from __future__ import annotations
@@ -88,6 +92,17 @@ def _aklib():
                 from aklib.stats import double_top as dt  # type: ignore
                 return dt
     return None
+
+
+def _triptych():
+    """三派登记表 ``aklib.risk.triptych``；缺库时返回 None，本脚本退回本地口径。"""
+    if _aklib() is None:
+        return None
+    try:
+        from aklib.risk import triptych  # type: ignore
+        return triptych
+    except Exception:
+        return None
 
 
 # --------------------------------------------------------------------------
@@ -199,6 +214,9 @@ def math_line(name: str, m: dict) -> str:
 # ③ 大模型派（按需调用，消耗 token）
 # --------------------------------------------------------------------------
 def build_llm_prompt(facts: list[dict]) -> str:
+    t = _triptych()
+    if t is not None:                      # 统一走库里的版本，日报与库不再各写一份
+        return t.build_llm_prompt(facts)
     lines = ["你是A股大盘风险审视助手。只根据下列事实写3条要点，不预测点位，不给买卖建议；"
              "每条≤40字，并标出与技术派/金融数学派的分歧点。", ""]
     for f in facts:
@@ -215,7 +233,9 @@ def build_llm_prompt(facts: list[dict]) -> str:
 def llm_view(facts: list[dict], enable: bool = False) -> dict:
     """默认不调用模型；enable=True 时由调用方注入 LLM（本模块不内置任何 key）。"""
     prompt = build_llm_prompt(facts)
-    return {"enabled": bool(enable), "prompt": prompt, "tokens_est": max(1, len(prompt) // 2),
+    t = _triptych()
+    est = t.estimate_tokens(prompt) if t is not None else max(1, len(prompt) // 2)
+    return {"enabled": bool(enable), "prompt": prompt, "tokens_est": est,
             "note": "未启用（需显式开启并消耗 token）" if not enable else "已启用"}
 
 
@@ -261,8 +281,18 @@ def main():
     ap.add_argument("--text", action="store_true")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--llm-prompt", action="store_true")
+    ap.add_argument("--catalog", action="store_true", help="打印 aklib.risk.triptych 三派登记表")
     a = ap.parse_args()
     syms = [s.strip() for s in a.symbols.split(",") if s.strip()] or None
+    if a.catalog:
+        t = _triptych()
+        if t is None:
+            print("aklib.risk.triptych 不可用（缺 aklib）")
+        else:
+            print(t.summary().to_string(index=False))
+            print()
+            print(t.catalog()[["school_cn", "module", "symbols", "what"]].to_string(index=False))
+        return
     if a.llm_prompt:
         print(build_llm_prompt(collect(syms)))
         return
