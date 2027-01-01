@@ -138,6 +138,12 @@ def tech_view(df: pd.DataFrame, symbol: str) -> dict:
         except Exception:
             rows = []
         for r in rows[-3:]:
+            hit = r.get("hit_level")
+            mx = r.get("max_advance_over_H")
+            measured = ("未触发"
+                        if r.get("break_date") is None
+                        else (f"已到{hit}×" if hit else
+                              (f"未满足({mx:.2f}H)" if mx is not None else "未满足")))
             out["patterns"].append({
                 "kind": r["kind"], "p1_date": r["p1_date"], "p2_date": r["p2_date"],
                 "gap_bars": r["gap_bars"], "neck": float(r["neck"]),
@@ -146,6 +152,10 @@ def tech_view(df: pd.DataFrame, symbol: str) -> dict:
                 "trigger_date": (r["episodes"][0]["trigger_date"] if r["episodes"] else None),
                 "invalidation_date": (r["episodes"][-1]["invalidation_date"]
                                       if r["episodes"] else None),
+                # 测幅满足：T1/T2/T3 = 突破/破位收盘 ± 1/2/3×H（H 见 pattern_ledger）
+                "targets": {"1x": r.get("target1"), "2x": r.get("target2"),
+                            "3x": r.get("target3")},
+                "hit_level": hit, "max_advance_over_H": mx, "measured": measured,
             })
     return out
 
@@ -155,9 +165,15 @@ def tech_line(name: str, t: dict) -> str:
     for p in t["patterns"]:
         k = "M头" if p["kind"] == "M" else "W底"
         ev = f"{p['break_date'][5:]}" if p["break_date"] else "未确认"
+        tg = p.get("targets") or {}
+        if p.get("break_date") and tg.get("1x") is not None:
+            ms = (f"测幅1×{tg['1x']:.0f}/2×{tg['2x']:.0f}/3×{tg['3x']:.0f}"
+                  f"→{p.get('measured', '')}")
+        else:
+            ms = "测幅未触发"
         pat.append(f"{k} {p['p1_date'][5:]}–{p['p2_date'][5:]}（间隔{p['gap_bars']}日）"
                    f"颈线{p['neck']:.1f} {ev} {STATE_CN.get(p['state'], p['state'])}"
-                   f"（距颈线{p['dist_neck_pct']:+.1f}%）")
+                   f"（距颈线{p['dist_neck_pct']:+.1f}%，{ms}）")
     p_txt = "；".join(pat) if pat else "近200日无登记形态"
     return (f"{name} {t['close']:.1f}｜{t['align']}（MA20 {t['ma20']:.1f}/MA60 {t['ma60']:.1f}"
             f"/MA200 {t['ma200']:.1f}）｜20日{t['ret20_pct']:+.1f}% 60日区间位置"

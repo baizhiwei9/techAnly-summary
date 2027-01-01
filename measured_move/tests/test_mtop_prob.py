@@ -85,3 +85,10 @@ def test_detect_wbottom_and_measured_move():
     assert s["l1_date"] == "2026-11-03" and s["l2_date"] == "2026-11-26"
     assert s["neck"] == 95.0 and s["break_date"] == "2026-11-30"
     assert abs(s["T1"] - 112.0) < 1e-12 and abs(s["T2"] - 126.0) < 1e-12
+
+    from mmt.mtop_prob import wbottom_probability
+    rep = wbottom_probability(df, 2026, anchor_month=11)
+    mm = rep["measured_move"]
+    assert abs(mm["targets"]["3x"]["target"] - 140.0) < 1e-12     # 98 + 3×14
+    assert mm["targets"]["3x"]["satisfied"] is False
+    assert mm["status"].startswith("一倍测幅")

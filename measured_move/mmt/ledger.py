@@ -54,8 +54,12 @@ def scan(df: pd.DataFrame, start: Optional[str] = None, end: Optional[str] = Non
             "trigger_date": eps[0]["trigger_date"] if eps else None,
             "invalidation_date": eps[-1]["invalidation_date"] if eps else None,
             "n_triggers": int(r["n_triggers"]),
-            "target1": r["target1"], "target2": r["target2"],
+            "target1": r["target1"], "target2": r["target2"], "target3": r["target3"],
             "target1_date": r["target1_date"], "target2_date": r["target2_date"],
+            "target3_date": r["target3_date"],
+            "max_advance": r["max_advance"],
+            "max_advance_over_H": r["max_advance_over_H"],
+            "hit_level": r["hit_level"],          # 测幅满足到几倍：3/2/1/0；未触发 None
             "pattern_broken_date": r["pattern_broken_date"],
             "state": r["state"], "state_cn": STATE_CN.get(r["state"], r["state"]),
         })

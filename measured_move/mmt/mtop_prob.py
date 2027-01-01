@@ -202,6 +202,7 @@ def mtop_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
     s = detect_mtop(d, year, months[0], months[1], neckline_mode, head_mode)
     H = (s["h1"] + s["h2"]) / 2.0 - s["neck"]
     T1, T2 = s["break_close"] - H, s["break_close"] - 2.0 * H
+    T3 = s["break_close"] - 3.0 * H
     bi = int(d.index[d["date"] == pd.Timestamp(s["break_date"])][0])
     c0 = float(s["break_close"])
     ret = np.log(d["close"]).diff()
@@ -209,16 +210,21 @@ def mtop_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
     cur = float(d["close"].iloc[-1])
     elapsed = int(len(d) - 1 - bi)
 
-    # ---------- 测幅满足：1×H / 2×H ----------
+    # ---------- 测幅满足：1×H / 2×H / 3×H ----------
     h1x = _target_hit(d, bi, T1, "down")
     h2x = _target_hit(d, bi, T2, "down")
+    h3x = _target_hit(d, bi, T3, "down") if T3 > 0 else {
+        "satisfied": False, "hit_date": None, "hit_days": None,
+        "extreme_after_break": h1x["extreme_after_break"], "max_move_pct": h1x["max_move_pct"]}
     max_advance = (c0 - h1x["extreme_after_break"]) / H if H > 0 else float("nan")
     if T2 >= c0:
         status = "H 过大（两倍测幅目标高于破位价），T2 无意义"
     elif T2 >= T1:
         status = "H 为负或零，颈线/头部口径异常"
+    elif h3x["satisfied"]:
+        status = "已满足三倍测幅（T3）"
     elif h2x["satisfied"]:
-        status = "已满足两倍测幅（T2）"
+        status = "已满足两倍测幅（T2），未及三倍（T3）"
     elif h1x["satisfied"]:
         status = "已满足一倍测幅（T1），未及两倍（T2）"
     else:
@@ -230,6 +236,9 @@ def mtop_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
         "2x": {"label": "两倍测幅满足（T2 = 破位收盘 − 2H）", "target": float(T2),
                "dist_from_break_pct": float(T2 / c0 - 1.0),
                "dist_from_now_pct": float(T2 / cur - 1.0), **h2x},
+        "3x": {"label": "三倍测幅满足（T3 = 破位收盘 − 3H）", "target": float(T3),
+               "dist_from_break_pct": float(T3 / c0 - 1.0),
+               "dist_from_now_pct": float(T3 / cur - 1.0), **h3x},
     }
 
     # ---------- 颈线触发：跌到颈线位置即开始触发 ----------
@@ -246,9 +255,10 @@ def mtop_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
     out: Dict[str, object] = {
         "symbol": symbol, "year": year,
         "spec": {**s, "H": H, "H_pct": H / s["neck"],
-                 "T1": T1, "T2": T2,
+                 "T1": T1, "T2": T2, "T3": T3,
                  "T1_pct_of_break": T1 / c0 - 1.0,
                  "T2_pct_of_break": T2 / c0 - 1.0,
+                 "T3_pct_of_break": T3 / c0 - 1.0,
                  "bars_since_break": elapsed, "current": cur,
                  "symmetric_heads_ratio": s["h2"] / s["h1"] - 1.0},
         "trigger": trig,
@@ -263,7 +273,7 @@ def mtop_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
             "prices": "调用方传入 OHLCV（未复权日线，来源由调用方声明）",
             "sigma60": f"破位日前 60 个交易日对数收益标准差（n={min(60, bi + 1)}）",
             "gbm": "模型估计（零漂移 GBM 首达时间，闭式解）",
-            "measured_move": "口径计算（H 与 1×/2× 测幅目标；是否到达为已实现数据）",
+            "measured_move": "口径计算（H 与 1×/2×/3× 测幅目标；是否到达为已实现数据）",
             "event_study": "引用统计（事件面板 KM 生存分析）" if panel is not None
                            else "未提供事件面板，无法估计",
         },
@@ -272,6 +282,8 @@ def mtop_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
             "to_h1_from_break": dt.gbm_hit_quantiles(float(np.log(s["h1"] / c0)), sig60),
             "to_t1_from_break": dt.gbm_hit_quantiles(float(np.log(c0 / T1)), sig60),
             "to_t2_from_break": dt.gbm_hit_quantiles(float(np.log(c0 / T2)), sig60),
+            "to_t3_from_break": (dt.gbm_hit_quantiles(float(np.log(c0 / T3)), sig60)
+                                 if T3 > 0 else None),
             "to_h1_from_now": dt.gbm_hit_quantiles(float(np.log(s["h1"] / cur)), sig60),
             "to_t1_from_now": dt.gbm_hit_quantiles(float(np.log(cur / T1)), sig60),
             "to_t2_from_now": dt.gbm_hit_quantiles(float(np.log(cur / T2)), sig60),
@@ -314,9 +326,9 @@ def mtop_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
 def wbottom_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
                         horizon: int = 250, anchor_month: Optional[int] = None,
                         panel: Optional[pd.DataFrame] = None) -> Dict[str, object]:
-    """W 底（双底）版本：突破颈线后输出 1×H / 2×H 涨幅测幅满足、触发状态与概率。
+    """W 底（双底）版本：突破颈线后输出 1×H / 2×H / 3×H 涨幅测幅满足、触发状态与概率。
 
-    镜像 `mtop_probability`：T1 = 突破收盘 + H，T2 = 突破收盘 + 2H；突破=收盘 >
+    镜像 `mtop_probability`：T1 = 突破收盘 + H，T2 = +2H，T3 = +3H；突破=收盘 >
     颈线；失效=突破后连续 3 根收盘跌回颈线之下。事件面板若为 W 底面板
     （build_w_event_panel），可传 --panel-w 得到 KM 概率。
     """
@@ -327,6 +339,7 @@ def wbottom_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
     s = detect_wbottom(d, year, anchor_month)
     H = s["H"]
     T1, T2 = s["T1"], s["T2"]
+    T3 = s["T1"] + 2.0 * H
     bi = int(d.index[d["date"] == pd.Timestamp(s["break_date"])][0])
     c0 = float(s["break_close"])
     ret = np.log(d["close"]).diff()
@@ -335,13 +348,16 @@ def wbottom_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
     elapsed = int(len(d) - 1 - bi)
     t1 = _target_hit(d, bi, T1, "up")
     t2 = _target_hit(d, bi, T2, "up")
-    status = ("已满足两倍测幅（T2）" if t2["satisfied"] else
-              ("已满足一倍测幅（T1），未及两倍（T2）" if t1["satisfied"] else
-               "一倍测幅（T1）尚未到达"))
+    t3 = _target_hit(d, bi, T3, "up")
+    status = ("已满足三倍测幅（T3）" if t3["satisfied"] else
+              ("已满足两倍测幅（T2），未及三倍（T3）" if t2["satisfied"] else
+               ("已满足一倍测幅（T1），未及两倍（T2）" if t1["satisfied"] else
+                "一倍测幅（T1）尚未到达")))
     out: Dict[str, object] = {
         "symbol": symbol, "year": year, "pattern": "w_bottom",
-        "spec": {**s, "H": H, "H_pct": H / s["neck"], "T1": T1, "T2": T2,
+        "spec": {**s, "H": H, "H_pct": H / s["neck"], "T1": T1, "T2": T2, "T3": T3,
                  "T1_pct_of_break": T1 / c0 - 1.0, "T2_pct_of_break": T2 / c0 - 1.0,
+                 "T3_pct_of_break": T3 / c0 - 1.0,
                  "bars_since_break": elapsed, "current": cur},
         "measured_move": {
             "H": H, "H_pct_of_neck": H / s["neck"],
@@ -354,6 +370,9 @@ def wbottom_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
                 "2x": {"label": "两倍涨幅满足（T2 = 突破收盘 + 2H）", "target": float(T2),
                        "dist_from_break_pct": float(T2 / c0 - 1.0),
                        "dist_from_now_pct": float(T2 / cur - 1.0), **t2},
+                "3x": {"label": "三倍涨幅满足（T3 = 突破收盘 + 3H）", "target": float(T3),
+                       "dist_from_break_pct": float(T3 / c0 - 1.0),
+                       "dist_from_now_pct": float(T3 / cur - 1.0), **t3},
             },
         },
         "trigger": {"trigger_price": float(s["neck"]), "status": s["status"],
@@ -363,6 +382,7 @@ def wbottom_probability(df: pd.DataFrame, year: int, symbol: str = "UNKNOWN",
             "sigma_daily": sig60,
             "to_t1_from_break": dt.gbm_hit_quantiles(float(np.log(T1 / c0)), sig60),
             "to_t2_from_break": dt.gbm_hit_quantiles(float(np.log(T2 / c0)), sig60),
+            "to_t3_from_break": dt.gbm_hit_quantiles(float(np.log(T3 / c0)), sig60),
             "to_t1_from_now": dt.gbm_hit_quantiles(float(np.log(T1 / cur)), sig60),
             "to_t2_from_now": dt.gbm_hit_quantiles(float(np.log(T2 / cur)), sig60),
             "p_t1_by": {str(h): dt.gbm_hit_prob(float(np.log(T1 / c0)), sig60, h) for h in (20, 60, 120, 250)},

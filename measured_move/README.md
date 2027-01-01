@@ -129,7 +129,8 @@ python -m pytest -q tests
   `已触发后失效`）、`bars_since_trigger`、`dist_to_trigger_pct`（现价相对触发价）。
   `check_trigger(df, year)` 只返回触发状态（不跑完整概率模型），`--trigger-only` 供盘中/收盘后批量扫描。
 - **测幅满足（跌破颈线后必输出）**：`measured_move.targets` 同时给
-  `1x`（T1 = 破位收盘 − 1×H）与 `2x`（T2 = 破位收盘 − 2×H）：
+  `1x`（T1 = 破位收盘 − 1×H）、`2x`（T2 = 破位收盘 − 2×H）与 `3x`（T3 = 破位收盘 − 3×H）三档，
+  `hit_level` 直接写"到了几倍"（0/1/2/3；一倍及格、两倍常规、三倍延伸）：
   `target`、`dist_from_break_pct`、`dist_from_now_pct`、`satisfied`（是否已到达）、
   `hit_date`/`hit_days`（首次到达日与天数）、`extreme_after_break`、`max_move_pct`；
   顶层 `max_advance_over_H` 给出最大推进相当于几个 H，`status` 直接写“已满足 1 倍/2 倍/尚未到达”。
@@ -158,7 +159,7 @@ python -m measured_move.mmt.mtop_prob --symbol AP0 --year 2026
 ## 10. 形态台账（pattern_ledger / mmt.ledger）与 Risk 三派
 
 - **全量台账**：`mmt.ledger` 调用 `aklib.stats.pattern_ledger`，把区间内所有 M 头 / W 底 一起登记
-  （不再只挑一个锚定形态）：两点、间隔（默认 5~60 交易日）、颈线、触发、失效、T1/T2 达成与当前状态；
+  （不再只挑一个锚定形态）：两点、间隔（默认 5~60 交易日）、颈线、触发、失效、T1/T2/T3 达成（`target3`/`target3_date`/`max_advance_over_H`/`hit_level`）与当前状态；
   9/11–9/14 这种回抽 2.65% 的浅双底按 3% 深度阈值不算形态，8 月未突破即破底的 W 底照登不误。
   ```bash
   python -m measured_move.mmt.ledger --csv data/index/sh000688.csv --start 2026-06-01 --end 2026-12-31
