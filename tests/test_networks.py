@@ -68,6 +68,36 @@ def test_persistent_homology():
     assert h2["beta2_at_threshold"] >= 1
 
 
+def test_persistent_homology_passes_threshold_to_ripser(monkeypatch):
+    """回归（2027-01-01 事故）：ripser 必须带 thresh，否则 H2 跑完整过滤。
+
+    中证1000（995 只）实测：不带 thresh >10 分钟 / 3GB 内存把大盘日报拖成 21 分钟；
+    带 thresh=tau 32s。这里只验证调用参数，不跑真 ripser。
+    """
+    rp = pytest.importorskip("ripser")
+    seen = {}
+
+    class _Stop(Exception):
+        pass
+
+    def fake_ripser(D, **kw):
+        seen.update(kw)
+        raise _Stop()
+
+    monkeypatch.setattr(rp, "ripser", fake_ripser)
+
+    octa = np.ones((6, 6))
+    np.fill_diagonal(octa, 0.0)
+    for i in range(3):
+        octa[i, i + 3] = octa[i + 3, i] = 2.0
+    try:
+        persistent_homology(octa, maxdim=2)
+    except _Stop:
+        pass
+    assert seen.get("thresh") is not None, "ripser 调用没带 thresh（H2 会爆炸）"
+    assert seen["maxdim"] == 2
+
+
 def test_spillover_diagnostics_degrades_gracefully():
     th = _theta()
     res = spillover_diagnostics(th.to_numpy(), list(th.index), with_flow=False)
