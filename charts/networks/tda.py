@@ -51,7 +51,12 @@ def persistent_homology(
     tau = float(np.median(dvec)) if threshold is None else float(threshold)
     p75 = float(np.percentile(dvec, 75))
 
-    dgms = ripser(D, distance_matrix=True, maxdim=maxdim)["dgms"]
+    # ⚠️ 必须带 thresh=tau（2027-01-01 事故）：不带就是跑完整 Vietoris–Rips 过滤，
+    # H2 复杂度随点数爆炸——中证1000（995 只）实测 >10 分钟、3GB 内存，把大盘
+    # 技术拆解从 ~5 分钟拖成 21 分钟、拓扑图直接缺图；带阈值 32s 同一份数据。
+    # 阈值口径下「死在 tau 之后」的类 ripser 报为 inf（= None），beta2@tau 不受影响；
+    # 但 h2_count / h2_finite_count 变成「阈值内出生」的口径（原来含 tau 之后出生）。
+    dgms = ripser(D, distance_matrix=True, maxdim=maxdim, thresh=tau)["dgms"]
     h0 = np.asarray(dgms[0], dtype=float)
     inf0 = int(np.sum(~np.isfinite(h0[:, 1])))
     finite0 = h0[np.isfinite(h0[:, 1])]
