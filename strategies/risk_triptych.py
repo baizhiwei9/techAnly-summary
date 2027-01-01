@@ -397,9 +397,21 @@ def _smc_cell(sk) -> str:
     return M_FLAT + txt
 
 
-def _pat_cell(t: dict, act: list) -> str:
-    """形态格：当前有效形态（已到几×）＋最近一条登记形态；M头破位=🔴⭐，W底已突破=🟢🌙。"""
+def _pat_cell(t: dict, act: list, asof: str | None = None, window_days: int = 90) -> str:
+    """形态格：只看近 window_days 天内的形态（旧的不显示，2027-01-01 大佬：6 月的别提示）。
+
+    M头破位=🔴⭐；W底已突破=🟢🌙；近期 W 底未突破（有苗头没买点）=🟢 重点提醒。
+    """
     out, seen = [], set()
+    end = pd.Timestamp(asof) if asof else None
+
+    def recent(dstr) -> bool:
+        if end is None or not dstr:
+            return True
+        try:
+            return (end - pd.Timestamp(str(dstr)[:10])).days <= window_days
+        except Exception:
+            return True
 
     def add(icon, txt):
         if txt in seen:
@@ -407,12 +419,13 @@ def _pat_cell(t: dict, act: list) -> str:
         seen.add(txt)
         out.append(f"{icon} {txt}")
 
-    if act:
-        a = act[-1]
+    for a in (act or []):
+        if not recent(a.get("break_date")):
+            continue
         hit = a.get("hit_level") or 0
         ic = M_BEAR if str(a.get("pattern", "")).startswith("M") else M_BULL
         add(ic, f"{a['pattern']} {a['break_date'][5:]} " + (f"已{hit}×" if hit else "有效"))
-    pats = t.get("patterns") or []
+    pats = [p for p in (t.get("patterns") or []) if recent(p.get("break_date") or p.get("p2_date"))]
     if pats:
         p = pats[-1]
         k = "M头" if p["kind"] == "M" else "W底"
@@ -426,7 +439,8 @@ def _pat_cell(t: dict, act: list) -> str:
                 ic = M_FLAT
             add(ic, f"{k} {p['break_date'][5:]} {st}")
         else:
-            add(M_FLAT, f"{k} {p['p1_date'][5:]}-{p['p2_date'][5:]} 未破 {p['neck']:.0f}")
+            ic = C_BULL if p["kind"] == "W" else C_BEAR   # 近期 W 底苗头 → 绿；M 头苗头 → 红
+            add(ic, f"{k} {p['p2_date'][5:]} 未破 {p['neck']:.0f}")
     return "；".join(out) or "—"
 
 
@@ -459,7 +473,8 @@ def matrix_table(symbols=None) -> str:
                 act = AL.active_alerts(tail, start=str(tail["date"].iloc[-260].date()))
             except Exception:
                 act = []
-        shape = _pat_cell(t, act)
+        asof = str(df["date"].iloc[-1])[:10] if "date" in df.columns else None
+        shape = _pat_cell(t, act, asof=asof)
         chan, smc = "—", "—"
         if C is not None:
             try:
@@ -480,7 +495,7 @@ def matrix_table(symbols=None) -> str:
         lines.append("| %s %.0f | %s | %s | %s | %s |" % (name, c, shape, chan, smc, ma))
         n += 1
     if n:
-        lines.append("标记：🟢🌙 买点/机会（W底已形成）　🔴⭐ 危险/卖点（M头破位、空头排列）　🟢/🔴 偏多/偏空　⚪ 中性")
+        lines.append("只列近 90 天形态；标记：🟢🌙 买点/W底已形成　🟢 W底待突破（重点提醒）　🔴⭐ 危险/卖点/M头破位　🔴 偏空　⚪ 中性")
     return "\n".join(lines) if n else ""
 
 
