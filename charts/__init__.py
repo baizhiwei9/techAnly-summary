@@ -13,6 +13,7 @@
   charts.terrain        黎曼流形地形图（build）
   charts.compare        笔/分型 引擎差异对比图（draw_engine_compare）
   charts.wyckoff_chart        威科夫三层图（K线+关键点 / 成交量 / z 分数；标已触发买卖点）
+  charts.text_chart     纯文本 K 线/双均线走势图（QQ/飞书/Markdown 不折行）
 
 统一入口（惰性导入，避免 import charts 时把 mplfinance/ripser/chan_smc_index 全拉起来）：
 
@@ -20,6 +21,7 @@
     from charts import draw_buypoint_chart, draw_stock_grid
     from charts import plot_spd, plot_phase, plot_multi, draw_terrain
     from charts import draw_wyckoff
+    from charts import render_text_chart, text_chart_prompt
 
 原有入口文件（chanlun/fractal/chan_chart.py 等）保留为转发 shim，旧 import 全部照常可用。
 
@@ -61,11 +63,14 @@ _LAZY = {
     # wyckoff（威科夫三层图；算法在 wyckoff/logic.py）
     "plot_wyckoff": ("wyckoff_chart", "plot_wyckoff"),
     "draw_wyckoff": ("wyckoff_chart", "draw"),
+    # text_chart（纯文本 K 线/双均线走势图，手机 Markdown 不折行）
+    "render_text_chart": ("text_chart", "render"),
+    "text_chart_prompt": ("text_chart", "prompt_template"),
 }
 
 __all__ = list(_LAZY.keys()) + [
     "chan_fractal", "chan_vwap", "chan_ma", "buypoint",
-    "topology", "terrain", "compare", "common", "trend_panel", "wave_ma",
+    "topology", "terrain", "compare", "common", "trend_panel", "wave_ma", "text_chart",
 ]
 
 
