@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from charts.text_chart import (
-    BLANK, CLOSE_ABOVE, CLOSE_BELOW, GAP, LINE_W, MA_LONG, MA_SHORT,
+    BLANK, CLOSE_ABOVE, CLOSE_BELOW, LINE_W, MA_LONG, MA_SHORT,
     MA_SAME, OVERLAP, WIDTH, display_width, prompt_template, render,
 )
 
@@ -23,8 +23,10 @@ def test_layout_width_and_charset():
     assert len(lines) == len(dates) - 40 + 1 + 1   # 刻度行 + 可算双均线的交易日
     assert all(display_width(ln) == LINE_W for ln in lines)
     assert all(" " not in ln[5:] for ln in lines)
-    assert lines[0].startswith("指数 ") and GAP in lines[0]
-    assert lines[0][3:].count(GAP) == 4
+    assert lines[0].startswith("     ") and "指数" not in lines[0]
+    assert len(lines[0]) == len(lines[1])            # 刻度行与日期行字符数完全一致
+    assert any(ch in "０１２３４５６７８９" for ch in lines[0])
+    assert not any(ch in "0123456789" for ch in lines[0][5:])   # 刻度只用全角数字
 
 
 def test_desc_default_latest_on_top():
@@ -79,8 +81,37 @@ def test_insufficient_data():
 
 def test_prompt_template_matches_renderer():
     p = prompt_template()
-    for token in ("指数 ", GAP, "◆", "◎", "▲", "△", "○", "●", "45"):
+    for token in ("5 个半角空格", "全角数字", "◆", "◎", "▲", "△", "○", "●", "45"):
         assert token in p
+
+
+def test_scale_labels_anchor_data_columns():
+    """刻度标签贴在有数据的列上：最右标签末位对齐最右数据列，最左标签首位对齐最左列。"""
+    dates, closes = _synthetic()
+    lines = render(dates, closes, limit=22).splitlines()
+    scale, data = lines[0][5:], lines[1:]
+    fw = set("０１２３４５６７８９")
+    used = set()
+    for row in data:
+        for i, ch in enumerate(row[5:]):
+            if ch != BLANK:
+                used.add(i)
+    # 刻度行长度与数据行一致（全角格）
+    assert len(scale) == WIDTH
+    # 全角数字只出现在标签块里，且左右端对齐数据极值列
+    label_cols = [i for i, ch in enumerate(scale) if ch in fw]
+    assert label_cols[0] == min(used)           # 最左标签首位 = 最左数据列
+    assert label_cols[-1] == max(used)          # 最右标签末位 = 最右数据列
+    # 每个标签是连续 4 位数字
+    runs, cur = [], []
+    for i in range(WIDTH):
+        if scale[i] in fw:
+            cur.append(i)
+        elif cur:
+            runs.append(cur); cur = []
+    if cur:
+        runs.append(cur)
+    assert all(len(r) == 4 for r in runs)
 
 
 def test_width_helper():
