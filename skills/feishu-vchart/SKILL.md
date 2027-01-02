@@ -104,6 +104,18 @@ python3 charts/feishu_vchart.py --target 沪深300 --n 120 --chan-ma --mode frac
 - 笔、线段只给端点（日期+价），折线自然连成笔/线段的折线
 - 接口返回 `code=0` 即已发出；返回体里的「请将客户端升级至最新版本」是服务端兜底文案，**不代表失败**
 
+## 五大宽基批量（大盘技术拆解用，2027-01-02 定）
+
+```python
+import charts.feishu_vchart as V
+V.push_index_cards()          # 5 个宽基各发一张 缠论·均线版 卡片（沪深300/中证500/中证1000/科创50/创业板指）
+V.chan_ma_png("沪深300", 120)  # 单指数静态 PNG（QQ 用）
+V.IDX5                        # 默认五个指数
+```
+
+CLI：`python3 charts/feishu_vchart.py --targets 沪深300,中证500,中证1000,科创50,创业板指 --n 120`
+（弹幕上说：大盘技术拆解日报的旧配图全停发，只发这 5 张。）
+
 ## 代码位置
 
 - 生成 spec + 发送：`charts/feishu_vchart.py`（`build_spec()` / `send_feishu_chart()`）
