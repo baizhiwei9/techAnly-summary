@@ -127,3 +127,17 @@ CLI：`python3 charts/feishu_vchart.py --targets 沪深300,中证500,中证1000,
 
 - `FEISHU_CHAT` 在该仓库常为空 → 脚本自带兜底默认私聊；要发群用 `--chat <群 chat_id>`
 - 数据层仍走 DataHub（`tech_summary.load_day`），不自己抓行情
+
+## 五大宽基 MF-DFA Δα 对比（2027-01-02 定）
+
+模块：`charts/mfdfa_compare.py`（大盘技术拆解日报最后一张，紧跟 5 张缠论均线版卡片）
+
+```bash
+python3 charts/mfdfa_compare.py                  # 只出 PNG → .cache/mfdfa_compare_YYYYMMDD.png
+python3 charts/mfdfa_compare.py --push           # 飞书可交互卡片 + PNG
+python3 charts/mfdfa_compare.py --json-only      # 只打 VChart spec
+```
+- 数据：`charts/rmt_rc.da_series_via_lib`（Δα，N=250）；分位=扩张窗口分位（无未来函数）；P90=全样本 90 分位
+- PNG：上栏 Δα（左轴）+ 各自 P90 同色虚线；下栏 历史分位 %（80/90 两条参考线，右端标注）
+- 卡片：纵轴 = 历史分位 0~100，5 指数 5 色，另加「90 分位线 / 80 分位线」两条常量线
+- 配色：沪深300 蓝 / 中证500 橙 / 中证1000 绿 / 创业板指 红 / 科创50 紫（`mfdfa_compare.COLORS`）
