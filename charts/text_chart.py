@@ -7,7 +7,7 @@
 
 输出样例（沪深300，44 个交易日）：:
 
-    指数 3875・・・4000・・・4125・・・4250・・・
+    ・３９００・３９５０・４０００・４０８０
     1231 ・・・・◆●・・・・・・・・・・・・・・
     1230 ・・・△○●・・・・・・・・・・・・・・
     1229 ・△・・○●・・・・・・・・・・・・・・
@@ -25,8 +25,10 @@
 
 铁律：
     - 绘图区 20 个全角格，前缀 5 个半角，每行显示宽度恒 45 半角，绝不折行
-    - 刻度数字之间用三个全角中点「・・・」间隔
-    - 无空格、无半角句点、无中文、无 emoji、无表格
+    - 刻度用全角数字（０-９），与日期行同为 20 个全角格；标签贴在实际有数据的列上
+      （最右列 + 最左列必标，中间按有数据的列插，不强制等距）
+    - 刻度行前缀 = 5 个半角空格（对齐 MMDD 列），不写「指数」二字
+    - 绘图区无空格、无半角句点、无中文、无 emoji、无表格
     - 纯标准库实现，不依赖 matplotlib / LLM，0 token
 
 用法::
@@ -49,7 +51,8 @@ from typing import Iterable, Sequence
 
 # ---------- 符号表（全部为 CJK 等宽 / 歧义宽，渲染宽度一致） ----------
 BLANK = "・"           # U+30FB 全角中点，底纹
-GAP = "・・・"          # 刻度数字之间的间隔
+GAP = "・・・"          # 旧版刻度间隔（已改用全角数字，保留常量做兼容）
+SCALE_PREFIX = " " * 5  # 刻度行前缀：5 个半角空格，与 "MMDD " 等宽（不再写「指数」两字）
 CLOSE_ABOVE = "▲"     # 收盘在短均线上（实心粗）
 CLOSE_BELOW = "△"     # 收盘在短均线下（空心细）
 MA_SHORT = "○"        # 短均线白圈
@@ -58,9 +61,9 @@ MA_SAME = "◎"         # 两均线同格
 OVERLAP = "◆"         # 收盘与均线同格
 
 WIDTH = 20            # 绘图区格数（全角）
-PREFIX_W = 5          # MMDD + 半角空格，或 "指数 "（2 汉字 + 半角空格）
+PREFIX_W = 5          # MMDD + 半角空格（刻度行用 5 个半角空格同位）
 LINE_W = PREFIX_W + WIDTH * 2   # 45 半角显示宽度
-STEP_CHOICES = (25, 30, 40, 50, 60, 80, 100, 125, 150, 200, 250, 300, 400, 500)
+STEP_CHOICES = (1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 125, 150, 200, 250, 300, 400, 500)
 ALLOWED = frozenset(BLANK + MA_SHORT + MA_LONG + MA_SAME
                     + CLOSE_ABOVE + CLOSE_BELOW + OVERLAP)
 # CJK 字体下这些 EAW=A 的几何符号按 1 个汉字宽（2 半角）渲染
@@ -79,10 +82,49 @@ def _ma(values: Sequence[float], n: int, idx: int) -> float:
     return sum(values[idx - n + 1: idx + 1]) / n
 
 
-def _scale(lo: float, step: int) -> str:
-    """顶部指数刻度行：4 个刻度点位，两两之间用「・・・」间隔。"""
-    parts = [f"{round(lo + i * 5 * step):04d}" + GAP for i in range(4)]
-    return "指数 " + "".join(parts)
+FW_DIGITS = str.maketrans("0123456789", "０１２３４５６７８９")
+LABEL_W = 4           # 刻度标签 = 4 位全角数字，占 4 个全角格
+LABEL_MIN_GAP = 1     # 两个标签之间至少留 1 格
+
+
+def _scale(lo: float, step: int, used_cols: Sequence[int]) -> str:
+    """顶部刻度行：与数据行同宽（20 个全角格），标签贴在实际有数据的列上。
+
+    规则（按优先级）：
+      1. 最右列（最高价所在列）的数值 —— 标签末位对齐该列；
+      2. 最左列（最低价所在列）的数值 —— 标签首位对齐该列；
+      3. 中间空隙里，按实际有数据（收盘/均线）的列再插标签，不强制等距。
+    标签用全角数字（０-９），未占用格填底纹「・」，整行字符数与日期行完全一致。
+    """
+    cols = sorted(set(int(c) for c in used_cols))
+    if not cols:
+        cols = [0, WIDTH - 1]
+    lo_c, hi_c = cols[0], cols[-1]
+    placed: list[tuple[int, int, int]] = []   # (start, end, col)
+
+    def _add(col: int, start: int):
+        start = max(0, min(WIDTH - LABEL_W, start))
+        for st, en, _ in placed:
+            if not (start + LABEL_W - 1 < st - LABEL_MIN_GAP or start > en + LABEL_MIN_GAP):
+                return False
+        placed.append((start, start + LABEL_W - 1, col))
+        return True
+
+    _add(hi_c, hi_c - LABEL_W + 1)            # 先放最后一个（最右）
+    _add(lo_c, lo_c)                          # 再放第一个（最左）
+
+    # 中间：在剩余空隙里，按实际数据列（越靠左越优先，等距偏好）插标签
+    cands = [c for c in cols if lo_c < c < hi_c]
+    for c in cands:
+        _add(c, c)
+        if len(placed) >= 4:                  # 一行最多 4 个标签
+            break
+
+    cells = [BLANK] * WIDTH
+    for st, en, col in sorted(placed):
+        lab = f"{round(lo + col * step):04d}".translate(FW_DIGITS)
+        cells[st:st + LABEL_W] = list(lab)
+    return SCALE_PREFIX + "".join(cells)
 
 
 def _col(price: float, lo: float, step: int) -> int:
@@ -95,7 +137,7 @@ def render(
     n1: int = 20,
     n2: int = 40,
     desc: bool = True,
-    tick_base: int = 25,
+    tick_base: int = 25,  # 兼容保留；下限现随最终 STEP 对齐
     limit: int | None = None,
     validate: bool = True,
 ) -> str:
@@ -107,7 +149,7 @@ def render(
     closes : 收盘价序列（float）
     n1, n2 : 两条均线周期，默认 20 / 40；n1 为白圈、n2 为黑圈
     desc : True=最新日期在最上（默认），False=最早日期在最上
-    tick_base : 价格尺下限取整基准，默认 25
+    tick_base : 兼容参数（旧版下限取整基准，现已改为随 STEP 对齐）
     limit : 只输出最近 N 个交易日（None=输出全部能算出双均线的交易日）
     validate : 输出前做严格排版自检（宽度、字符白名单、行长度）
 
@@ -140,12 +182,17 @@ def render(
     shown = [i - (long_n - 1) for i in out_idx]
     pool = ([cs[i] for i in out_idx] + [ma_s[j] for j in shown]
             + [ma_l[j] for j in shown])
-    lo = math.floor(min(pool) / tick_base) * tick_base
     hi = max(pool)
-    step = next((s for s in STEP_CHOICES if lo + WIDTH * s >= hi), None)
+    lo_min = min(pool)
+    step = None
+    for s in STEP_CHOICES:
+        lo_try = math.floor(lo_min / s) * s
+        if lo_try + WIDTH * s >= hi:
+            step, lo = s, lo_try
+            break
     if step is None:
-        step = int(math.ceil((hi - lo) / WIDTH / 100.0) * 100)
-        lo = math.floor(min(pool) / step) * step
+        step = int(math.ceil((hi - lo_min) / WIDTH / 100.0) * 100)
+        lo = math.floor(lo_min / step) * step
 
     rows = []
     for j, i in zip(shown, out_idx):
@@ -166,7 +213,13 @@ def render(
 
     if desc:
         rows = rows[::-1]
-    lines = [_scale(lo, step)] + rows
+    used_cols: set[int] = set()
+    all_idx = out_idx
+    for j, i in zip(shown, out_idx):
+        used_cols.add(_col(cs[i], lo, step))
+        used_cols.add(_col(ma_s[j], lo, step))
+        used_cols.add(_col(ma_l[j], lo, step))
+    lines = [_scale(lo, step, sorted(used_cols))] + rows
 
     if validate:
         _validate(lines)
@@ -181,7 +234,7 @@ def _validate(lines: Sequence[str]) -> None:
         body = ln[PREFIX_W:]
         if " " in body or "\t" in body:
             raise AssertionError(f"绘图区含空白: {ln!r}")
-        bad = set(body) - (ALLOWED | set("0123456789"))
+        bad = set(body) - (ALLOWED | set("0123456789０１２３４５６７８９"))
         if bad:
             raise AssertionError(f"非法字符 {bad}: {ln!r}")
 
@@ -195,14 +248,19 @@ def prompt_template() -> str:
 一、算数与定尺
 1. 日期升序则反转为倒序。
 2. MA_n1、MA_n2：第 i 项 = 连续 n 个收盘价之和 / n。
-3. 价格尺：min/max 取收盘、MA_n1、MA_n2 三者极值；LO = floor(min/25)*25；STEP 取 25 的倍数，
-   取最小使 LO + 20*STEP >= max；分 20 格。
+3. 价格尺：min/max 取收盘、MA_n1、MA_n2 三者极值；STEP 依次从
+   1,2,5,10,15,20,25,30,40,50,60,80,100,125,150,200,250,300,400,500 里取
+   最小的满足 floor(min/STEP)*STEP + 20*STEP >= max 的值；LO = floor(min/STEP)*STEP；分 20 格。
 4. 列号 col(p) = clamp(round((p - LO) / STEP), 0, 19)。一列 = 1 个全角格。
 
-二、第一行（指数刻度行）
-前缀固定"指数 "（2 汉字 + 1 半角空格，占 5 半角宽）；后接 4 个指数点位：
-LO、LO+5*STEP、LO+10*STEP、LO+15*STEP，均写 4 位整数，每个数字后紧跟 3 个全角中点"・・・"。
-例：指数 3875・・・4000・・・4125・・・4250・・・
+二、第一行（刻度行，与日期行严格同宽 = 20 个全角格）
+前缀固定 5 个半角空格（与下面 MMDD 列等宽，不写"指数"二字）；后接 20 个全角格：
+标签写成 4 位**全角数字**（０１２３４５６７８９），各占 4 格，按顺序贴在有数据的列上：
+  1. 最右列（本窗口最高价所在列）的数值，标签末位对齐该列；
+  2. 最左列（本窗口最低价所在列）的数值，标签首位对齐该列；
+  3. 中间空隙里，按实际出现收盘/均线的列再插 1~2 个标签（相邻标签至少隔 1 格），不强制等距。
+标签值 = LO + 列号 * STEP；未占用格填"・"。
+例：    ・３９００・３９５０・４０００・４０８０
 
 三、其余各行（每天一行，倒序）
 前缀 = MMDD + 1 个半角空格（5 半角宽）；后接 20 个全角格，空白一律填"・"(U+30FB)。
@@ -214,7 +272,7 @@ LO、LO+5*STEP、LO+10*STEP、LO+15*STEP，均写 4 位整数，每个数字后�
   5. MA_n2 → "●"（黑圈）
 
 四、铁律
-1. 绘图区只用"・ ○ ● ◎ ▲ △ ◆"与刻度行 4 位半角数字；禁空格、半角句点、全角空格、中文、emoji、表格。
+1. 绘图区只用"・ ○ ● ◎ ▲ △ ◆"；刻度行另用全角数字０-９。禁半角句点、全角空格、中文、emoji、表格（刻度行的 5 个半角空格前缀是唯一允许的空格）。
 2. 每行总宽恒 45 半角格（5 + 20×2），不折行。
 3. 只输出代码块，不输出解释或自检。"""
 
