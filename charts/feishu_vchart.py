@@ -57,18 +57,53 @@ def _dates(df):
     return [str(i) for i in range(len(df))]
 
 
-def build_spec(df, dd=None, st=None, *, title=None, n_show=250, subtitle=None):
+def extract_points(df, st, kinds=("bi", "seg")):
+    """【只输出节点】缠论结构 → 节点清单（不画图，不给模型编）。
+
+    kinds: bi=笔端点 / seg=线段端点
+    返回 [{"date","price","kind","dir","i"}]，按时间排序。
+    """
+    if not st:
+        return []
+    lab = {"bi": "笔端点", "seg": "线段端点"}
+    out, seen = [], set()
+    for kind in kinds:
+        for p in st.get(kind) or []:
+            i = int(p["i"])
+            if i < 0 or i >= len(df):
+                continue
+            key = (kind, i)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"date": _dates(df)[i], "price": _fmt(p["px"]),
+                        "kind": lab.get(kind, kind), "dir": p.get("dir"),
+                        "i": i})
+    out.sort(key=lambda x: (x["i"], x["kind"]))
+    return out
+
+
+def build_spec(df, dd=None, st=None, *, title=None, n_show=250, subtitle=None,
+               points=("bi", "seg"), show_close=True, show_ma=True, show_line=True,
+               show_point_marks=False):
     """df: 需含 close（以及日期列）；dd: chan_ma_trend_v2.add_ind 的结果（可选）；
-    st: tech_summary.ma_structure 的结果（可选，给了就叠 笔/线段）。"""
+    st: tech_summary.ma_structure 的结果（可选，给了就叠 笔/线段）。
+
+    points: 要画的节点级别（bi=笔端点 / seg=线段端点）；只画这些点，线由我们连。
+    show_close/show_ma: 关掉就是「只画点」模式。
+    show_line: False → 只散点不连线。
+    """
     total = len(df)
     start = max(0, total - int(n_show or total))
     view = df.iloc[start:].reset_index(drop=True)
     dates = _dates(view)
     nv = len(dates)
-    close = view["close"].astype(float).tolist()
-    values = [{"x": dates[i], "y": _fmt(close[i]), "s": "收盘"} for i in range(nv)]
+    values = []
+    if show_close:
+        close = view["close"].astype(float).tolist()
+        values += [{"x": dates[i], "y": _fmt(close[i]), "s": "收盘"} for i in range(nv)]
 
-    def add_line(arr, key, shift=0):
+    def add_line(arr, key):
         for i in range(nv):
             j = i + start
             if j < len(arr):
@@ -76,24 +111,31 @@ def build_spec(df, dd=None, st=None, *, title=None, n_show=250, subtitle=None):
                 if y is not None:
                     values.append({"x": dates[i], "y": y, "s": key})
 
-    if dd is not None:
+    if dd is not None and show_ma:
         for nn, lab in ((40, "MA40"), (160, "MA160")):
             key = "ma%d" % nn
             if key in dd.columns:
                 add_line(dd[key].tolist(), lab)
 
-    if st:
-        for kind, lab in (("bi", "笔"), ("seg", "线段")):
-            for p in st.get(kind) or []:
-                i = int(p["i"]) - start
-                if 0 <= i < nv:
-                    values.append({"x": dates[i], "y": _fmt(p["px"]), "s": lab})
+    if st and points:
+        for pt in extract_points(df, st, points):
+            if pt["i"] >= start:
+                values.append({"x": pt["date"], "y": pt["price"], "s": pt["kind"]})
 
     sub = subtitle
     if sub is None:
         sub = "数据：DataHub · 交互：悬停看数值 / 触摸缩放"
+    # y 轴必须按「本窗口内实际高低点」收紧（大佬 2027-01-02 定）：
+    # 不收紧会铺满全区间，小窗口里曲线被压成一条直线。
+    ys = [v["y"] for v in values if v.get("y") is not None]
+    yaxis = None
+    if ys:
+        lo, hi = min(ys), max(ys)
+        pad = (hi - lo) * 0.05 if hi > lo else max(abs(hi) * 0.01, 1.0)
+        yaxis = {"min": round(lo - pad, 2), "max": round(hi + pad, 2)}
+    has_line_series = bool(show_close or (dd is not None and show_ma))
     spec = {
-        "type": "line",
+        "type": "line" if (show_line or has_line_series) else "scatter",
         "data": [{"id": "d", "values": values}],
         "xField": "x",
         "yField": "y",
@@ -101,9 +143,11 @@ def build_spec(df, dd=None, st=None, *, title=None, n_show=250, subtitle=None):
         "title": {"text": title or "股价走势"},
         "subTitle": {"text": sub},
         "legends": {"visible": True},
-        "point": {"visible": True, "size": 3},
-        "line": {"style": {"lineWidth": 2}},
+        "point": {"visible": bool(points) and not show_close, "size": 8},
+        "line": {"style": {"lineWidth": 2}} if show_line else {"style": {"lineWidth": 0}},
     }
+    if yaxis:
+        spec["yAxis"] = yaxis
     return spec
 
 
@@ -157,8 +201,21 @@ def _run(args):
             df = T.load_day(tg)
             if not name:
                 name = (tg.get("disp") or tg.get("name")) if isinstance(tg, dict) else str(tg)
-    title = args.title or "%s 收盘价走势（近%d根）" % (name, min(args.n, len(df)))
-    spec = build_spec(df, dd, st, title=title, n_show=args.n)
+    kinds = tuple(k for k in (args.points or "").replace("，", ",").split(",") if k)
+    only_points = bool(args.points_only)
+    if args.points_json:
+        print(json.dumps(extract_points(df, st, kinds or ("bi", "seg")),
+                         ensure_ascii=False, indent=1))
+        return 0
+    if only_points:
+        title = args.title or "%s 缠论节点（%s）近%d根" % (
+            name, "/".join({"bi": "笔", "seg": "线段"}.get(k, k) for k in (kinds or ("bi", "seg"))),
+            min(args.n, len(df)))
+    else:
+        title = args.title or "%s 收盘价走势（近%d根）" % (name, min(args.n, len(df)))
+    spec = build_spec(df, dd if not only_points else None, st, title=title, n_show=args.n,
+                      points=kinds, show_close=not only_points,
+                      show_ma=not only_points, show_line=not args.no_line)
     if args.json_only:
         print(json.dumps(spec, ensure_ascii=False))
         return 0
@@ -190,6 +247,13 @@ def main():
     ap.add_argument("--push", action="store_true", help="推到飞书")
     ap.add_argument("--chat", default=None, help="飞书 chat_id，默认读 push_image.FEISHU_CHAT")
     ap.add_argument("--text", default=None, help="图表上方附带的文字")
+    ap.add_argument("--points", default="bi,seg",
+                    help="要画的缠论节点级别：bi=笔端点 / seg=线段端点，逗号分隔（默认 bi,seg）")
+    ap.add_argument("--points-only", action="store_true",
+                    help="只画节点（不给收盘线/均线）；点由我们连成线，见 --no-line")
+    ap.add_argument("--no-line", action="store_true", help="只散点不连线")
+    ap.add_argument("--points-json", action="store_true",
+                    help="只输出节点清单 JSON（date/price/kind/dir），不画图")
     ap.add_argument("--json-only", action="store_true")
     ap.add_argument("--out-json", default=None)
     a = ap.parse_args()
