@@ -37,7 +37,7 @@ python3 charts/feishu_vchart.py --target 沪深300 --n 250 --chan-ma --points bi
 - `extract_points(df, st, kinds)` → `[{"date","price","kind","dir","i"}]`
 - `--points bi|seg`（逗号分隔，可 `bi,seg`）＝ 只画这些级别的节点
 - `--points-only` ＝ 不画收盘/均线，只画节点
-- `--no-line` ＝ 只散点不连线；默认连成折线
+- `--no-line` ＝ 只散点不连线；默认连成折线，且显式 `curveType: "linear"`（**必须直线连接**，不要平滑曲线）
 - `--points-json` ＝ 只打印节点清单（喂给别的系统也行，**不让模型编点位**）
 - 数据/点位仍全部来自 `charts/chan_ma.py::build()`（缠论均线版结构），不改算法
 
