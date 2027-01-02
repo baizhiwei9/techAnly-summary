@@ -86,7 +86,7 @@ def extract_points(df, st, kinds=("bi", "seg")):
             if key in seen:
                 continue
             seen.add(key)
-            out.append({"date": _dates(df)[i], "price": _fmt(p["px"]),
+            out.append({"date": dts[i], "price": _fmt(p["px"]),
                         "kind": lab.get(kind, kind), "dir": p.get("dir"),
                         "i": i})
     out.sort(key=lambda x: (x["i"], x["kind"]))
@@ -162,7 +162,6 @@ def build_spec(df, dd=None, st=None, *, title=None, n_show=250, subtitle=None,
     }
     if axes:
         spec["axes"] = axes
-    # 系列颜色（大佬 2027-01-02 定）：笔/线段折线=红，收盘=灰蓝，均线=黄/紫
     # 统一配色（2027-01-02 大佬定）：K线/价格=蓝，笔=黄，线段=红，走势类型=紫
     pal = [("收盘", "#2563eb"), ("笔端点", "#eab308"), ("线段端点", "#d62728"),
            ("走势类型", "#a855f7"), ("MA40", "#f97316"), ("MA160", "#14b8a6")]
@@ -206,7 +205,12 @@ def chan_ma_spec(target, n=120, level="day"):
 
 
 def chan_ma_png(target, n=120, out=None, level="day"):
-    """单标的：缠论均线版静态 PNG（给 QQ 用；飞书走 chan_ma_spec）。"""
+    """单标的：缠论均线版静态 PNG（给 QQ 用；飞书走 chan_ma_spec）。
+
+    注意：charts.chan_ma.draw() 返回 (out, last_pct) 二元组，这里只回路径字符串，
+    否则调用方（market_tech_daily.index_chan_ma_pngs → push_qq_md）把元组当路径
+    传给 os.path.exists 会 TypeError，QQ 卡片 5 张图全发不出去。
+    """
     import charts.chan_ma as CM
     tg, df, dd, st = CM.build(target, level, n)
     if not out:
@@ -214,7 +218,7 @@ def chan_ma_png(target, n=120, out=None, level="day"):
         out = os.path.join(CM.OUT_DIR, "ma_%s_%s_%s.png" % (
             (tg.get("disp") or target) if isinstance(tg, dict) else target,
             level, pd.Timestamp.now().strftime("%Y%m%d")))
-    CM.draw(tg, df, dd, st, out, n_show=n)
+    out, _pct = CM.draw(tg, df, dd, st, out, n_show=n)
     return out
 
 
@@ -317,7 +321,6 @@ def _run(args):
         open(out_json, "w", encoding="utf-8").write(json.dumps(spec, ensure_ascii=False))
         print("[spec]", out_json)
     if args.push:
-        el = spec["elements"] if False else None
         txt = args.text
         ok, resp = send_feishu_chart(spec, chat=args.chat, text=txt)
         print("[feishu]", "sent" if ok else "fail", resp.get("code", ""), resp.get("msg", str(resp)[:120]))
