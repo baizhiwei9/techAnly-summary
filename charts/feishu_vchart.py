@@ -189,6 +189,52 @@ def build_fractal(df, name="", n=250):
     return {"bi": bi, "seg": [], "mode": []}
 
 
+# ══════════════ 五大宽基 · 缠论均线版（大盘技术拆解用，2027-01-02 定）══════════════
+IDX5 = ("沪深300", "中证500", "中证1000", "科创50", "创业板指")
+
+
+def chan_ma_spec(target, n=120, level="day"):
+    """单标的：DataHub 取数 + 缠论均线版结构 → VChart spec（收盘+笔+线段+走势类型）。"""
+    import charts.chan_ma as CM
+    tg, df, dd, st = CM.build(target, level, n)
+    name = (tg.get("disp") or tg.get("name")) if isinstance(tg, dict) else str(target)
+    spec = build_spec(df, None, st,
+                      title="缠论·均线版｜%s｜近%d日" % (name, min(int(n), len(df))),
+                      n_show=n, points=("bi", "seg", "mode"),
+                      show_close=True, show_ma=False, show_line=True)
+    return name, spec
+
+
+def chan_ma_png(target, n=120, out=None, level="day"):
+    """单标的：缠论均线版静态 PNG（给 QQ 用；飞书走 chan_ma_spec）。"""
+    import charts.chan_ma as CM
+    tg, df, dd, st = CM.build(target, level, n)
+    if not out:
+        os.makedirs(CM.OUT_DIR, exist_ok=True)
+        out = os.path.join(CM.OUT_DIR, "ma_%s_%s_%s.png" % (
+            (tg.get("disp") or target) if isinstance(tg, dict) else target,
+            level, pd.Timestamp.now().strftime("%Y%m%d")))
+    CM.draw(tg, df, dd, st, out, n_show=n)
+    return out
+
+
+def push_index_cards(targets=IDX5, n=120, chat=None, level="day", text=None, quiet=False):
+    """五大宽基 → 每指数一张飞书可交互卡片（缠论·均线版）。返回 {name: ok}。"""
+    res = {}
+    for t in targets:
+        try:
+            name, spec = chan_ma_spec(t, n=n, level=level)
+            ok, resp = send_feishu_chart(spec, chat=chat, text=text)
+            if not quiet:
+                print("[vchart] %s -> %s %s" % (name, ok, resp.get("code", resp)))
+            res[name] = bool(ok)
+        except Exception as e:
+            if not quiet:
+                print("[vchart][WARN] %s: %s" % (t, str(e)[:150]))
+            res[str(t)] = False
+    return res
+
+
 def send_feishu_chart(spec, chat=None, text=None):
     """推一张 interactive 卡片（chart 元素）到飞书。返回 (ok, resp)。
     chat 为空 → 读 push_image.FEISHU_CHAT（默认私聊）。"""
@@ -305,7 +351,13 @@ def main():
                     help="只输出节点清单 JSON（date/price/kind/dir），不画图")
     ap.add_argument("--json-only", action="store_true")
     ap.add_argument("--out-json", default=None)
+    ap.add_argument("--targets", default=None,
+                    help="多个标的（逗号分隔）；给了就逐个推 缠论均线版 卡片")
     a = ap.parse_args()
+    if a.targets:
+        tgts = [x.strip() for x in a.targets.replace("，", ",").split(",") if x.strip()]
+        res = push_index_cards(tgts, n=a.n, chat=a.chat, level=a.level, text=a.text)
+        return 0 if any(res.values()) else 1
     return _run(a)
 
 
