@@ -127,12 +127,16 @@ def build_spec(df, dd=None, st=None, *, title=None, n_show=250, subtitle=None,
         sub = "数据：DataHub · 交互：悬停看数值 / 触摸缩放"
     # y 轴必须按「本窗口内实际高低点」收紧（大佬 2027-01-02 定）：
     # 不收紧会铺满全区间，小窗口里曲线被压成一条直线。
+    # 注意：VChart（飞书卡片）里 axis 的 min/max 必须写在 `axes` 数组里；
+    # 写 `yAxis` 会被忽略（2027-01-02 实测：轴还是 0~max，线压成一条）。
     ys = [v["y"] for v in values if v.get("y") is not None]
-    yaxis = None
+    axes = None
     if ys:
         lo, hi = min(ys), max(ys)
         pad = (hi - lo) * 0.05 if hi > lo else max(abs(hi) * 0.01, 1.0)
-        yaxis = {"min": round(lo - pad, 2), "max": round(hi + pad, 2)}
+        axes = [{"orient": "left", "type": "linear",
+                 "min": round(lo - pad, 2), "max": round(hi + pad, 2)},
+                {"orient": "bottom", "type": "band"}]
     has_line_series = bool(show_close or (dd is not None and show_ma))
     spec = {
         "type": "line" if (show_line or has_line_series) else "scatter",
@@ -146,8 +150,8 @@ def build_spec(df, dd=None, st=None, *, title=None, n_show=250, subtitle=None,
         "point": {"visible": bool(points) and not show_close, "size": 8},
         "line": {"style": {"curveType": "linear", "lineWidth": 2}} if show_line else {"style": {"lineWidth": 0}},
     }
-    if yaxis:
-        spec["yAxis"] = yaxis
+    if axes:
+        spec["axes"] = axes
     return spec
 
 
