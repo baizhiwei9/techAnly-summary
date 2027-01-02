@@ -152,6 +152,15 @@ def build_spec(df, dd=None, st=None, *, title=None, n_show=250, subtitle=None,
     }
     if axes:
         spec["axes"] = axes
+    # 系列颜色（大佬 2027-01-02 定）：笔/线段折线=红，收盘=灰蓝，均线=黄/紫
+    pal = [("收盘", "#94a3b8"), ("MA40", "#eab308"), ("MA160", "#a855f7"),
+           ("笔端点", "#d62728"), ("线段端点", "#0d2b45")]
+    have = [v["s"] for v in values]
+    dom = [k for k, _ in pal if k in have] + [k for k in dict.fromkeys(have)
+                                             if k not in dict(pal)]
+    rng = [dict(pal).get(k, "#64748b") for k in dom]
+    if dom:
+        spec["color"] = {"type": "ordinal", "domain": dom, "range": rng}
     return spec
 
 
