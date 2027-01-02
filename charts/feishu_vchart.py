@@ -19,6 +19,7 @@
 import os
 import sys
 import json
+import time
 import argparse
 
 _d = os.path.dirname(os.path.abspath(__file__))
@@ -38,6 +39,11 @@ DEFAULT_CHAT = "oc_0e4e3335f97551eba50a32d6ccf8c12c"  # 大佬飞书私聊（FEI
 
 RED, GRN, BLUE, ORANGE, PURPLE, DARK = (
     "#d62728", "#2ca02c", "#2563eb", "#f59e0b", "#a855f7", "#0d2b45")
+
+# 同一进程内 180s 去重：调用方 push_only()/main() 失败回退分支会二次调用
+# push_index_cards()，不去重会让 5 张卡片发两遍（10 张）。
+_PUSH_DEDUP_WINDOW = 180
+_LAST_PUSH = {}
 
 
 def _fmt(v, nd=2):
@@ -224,8 +230,15 @@ def chan_ma_png(target, n=120, out=None, level="day"):
 
 def push_index_cards(targets=IDX5, n=120, chat=None, level="day", text=None, quiet=False):
     """五大宽基 → 每指数一张飞书可交互卡片（缠论·均线版）。返回 {name: ok}。"""
+    tgts = tuple(targets)
+    key = (tgts, int(n), level, chat)
+    now = time.monotonic()
+    if _LAST_PUSH.get(key, 0) + _PUSH_DEDUP_WINDOW > now:
+        if not quiet:
+            print("[vchart] 去重：%d 秒内已推过，跳过" % _PUSH_DEDUP_WINDOW)
+        return {str(t): True for t in tgts}
     res = {}
-    for t in targets:
+    for t in tgts:
         try:
             name, spec = chan_ma_spec(t, n=n, level=level)
             ok, resp = send_feishu_chart(spec, chat=chat, text=text)
@@ -236,6 +249,8 @@ def push_index_cards(targets=IDX5, n=120, chat=None, level="day", text=None, qui
             if not quiet:
                 print("[vchart][WARN] %s: %s" % (t, str(e)[:150]))
             res[str(t)] = False
+    if any(res.values()):
+        _LAST_PUSH[key] = time.monotonic()
     return res
 
 
