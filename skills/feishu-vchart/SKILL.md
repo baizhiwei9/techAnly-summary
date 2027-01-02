@@ -23,7 +23,27 @@ python3 charts/feishu_vchart.py --csv my.csv --name 贵州茅台 --chan-ma --pus
 
 # 只要 spec（JSON），自己发
 python3 charts/feishu_vchart.py --csv my.csv --chan-ma --json-only > spec.json
+
+# 只输出节点（不画收盘线/均线）：
+python3 charts/feishu_vchart.py --target 沪深300 --n 250 --chan-ma --points-only --push
+python3 charts/feishu_vchart.py --target 沪深300 --n 250 --chan-ma --points-only --no-line --push  # 纯散点
+python3 charts/feishu_vchart.py --target 沪深300 --n 250 --chan-ma --points bi --points-json     # 只出节点清单 JSON
 ```
+
+## ⭐ 只输出节点 → 我们连线（2027-01-02 定）
+
+原代码（matplotlib）一口画整张图；现在**只让它吐节点坐标**，线由 VChart 连：
+
+- `extract_points(df, st, kinds)` → `[{"date","price","kind","dir","i"}]`
+- `--points bi|seg`（逗号分隔，可 `bi,seg`）＝ 只画这些级别的节点
+- `--points-only` ＝ 不画收盘/均线，只画节点
+- `--no-line` ＝ 只散点不连线；默认连成折线
+- `--points-json` ＝ 只打印节点清单（喂给别的系统也行，**不让模型编点位**）
+- 数据/点位仍全部来自 `charts/chan_ma.py::build()`（缠论均线版结构），不改算法
+
+## ⚠️ y 轴必须收紧（2027-01-02 大佬定）
+
+飞书卡片窗口很小，不收紧 y 轴曲线被压成直线。`build_spec` 自动按**窗口内实际高低点 ±5%** 写 `"yAxis": {"min","max"}`。
 
 ## 参数
 
@@ -35,6 +55,10 @@ python3 charts/feishu_vchart.py --csv my.csv --chan-ma --json-only > spec.json
 | `--chan-ma` | 叠加缠论均线版：MA40 / MA160 + 笔（MA5/10 双穿 MA20）+ 线段（MA20/40 双穿 MA80） |
 | `--push` | 推飞书卡片（默认私聊 `oc_0e4e3335f97551eba50a32d6ccf8c12c`，可用 `--chat` 换） |
 | `--text` | 卡片图表上方的一段文字（markdown） |
+| `--points` | 画哪些节点：`bi`=笔端点 / `seg`=线段端点（默认 `bi,seg`） |
+| `--points-only` | 只画节点（不给收盘/均线） |
+| `--no-line` | 点之间不连线（纯散点） |
+| `--points-json` | 只输出节点清单 JSON |
 | `--json-only` | 只打印 VChart spec |
 
 ## 卡片结构
