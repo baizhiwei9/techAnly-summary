@@ -40,10 +40,10 @@ DEFAULT_CHAT = "oc_0e4e3335f97551eba50a32d6ccf8c12c"  # 大佬飞书私聊（FEI
 RED, GRN, BLUE, ORANGE, PURPLE, DARK = (
     "#d62728", "#2ca02c", "#2563eb", "#f59e0b", "#a855f7", "#0d2b45")
 
-# 同一进程内 180s 去重：调用方 push_only()/main() 失败回退分支会二次调用
-# push_index_cards()，不去重会让 5 张卡片发两遍（10 张）。
+# 同一进程内 180s 去重：调用方意外二次调用 push_index_cards() 时不再重发一遍
+# （5 张卡片发成 10 张）。命中时返回上一次的真实结果，需要重发传 force=True。
 _PUSH_DEDUP_WINDOW = 180
-_LAST_PUSH = {}
+_LAST_PUSH = {}          # key -> (monotonic_ts, result_dict)
 
 
 def _fmt(v, nd=2):
@@ -228,15 +228,23 @@ def chan_ma_png(target, n=120, out=None, level="day"):
     return out
 
 
-def push_index_cards(targets=IDX5, n=120, chat=None, level="day", text=None, quiet=False):
-    """五大宽基 → 每指数一张飞书可交互卡片（缠论·均线版）。返回 {name: ok}。"""
+def push_index_cards(targets=IDX5, n=120, chat=None, level="day", text=None,
+                     quiet=False, force=False):
+    """五大宽基 → 每指数一张飞书可交互卡片（缠论·均线版）。返回 {name: ok}。
+
+    同一 (targets, n, level, chat, text) 在 180s 内已全部推送成功时，
+    重复调用直接返回上次的结果、不再发包（防调用方重复调用发成 10 张）。
+    需要手动重发、或上次只成功了一部分时，传 ``force=True`` 绕过。
+    """
     tgts = tuple(targets)
-    key = (tgts, int(n), level, chat)
+    key = (tgts, int(n), level, chat, text)
     now = time.monotonic()
-    if _LAST_PUSH.get(key, 0) + _PUSH_DEDUP_WINDOW > now:
+    hit = _LAST_PUSH.get(key)
+    if not force and hit and now - hit[0] < _PUSH_DEDUP_WINDOW:
         if not quiet:
-            print("[vchart] 去重：%d 秒内已推过，跳过" % _PUSH_DEDUP_WINDOW)
-        return {str(t): True for t in tgts}
+            print("[vchart] 去重：%d 秒内已推过，返回上次结果（重发传 force=True）"
+                  % _PUSH_DEDUP_WINDOW)
+        return dict(hit[1])
     res = {}
     for t in tgts:
         try:
@@ -249,8 +257,13 @@ def push_index_cards(targets=IDX5, n=120, chat=None, level="day", text=None, qui
             if not quiet:
                 print("[vchart][WARN] %s: %s" % (t, str(e)[:150]))
             res[str(t)] = False
-    if any(res.values()):
-        _LAST_PUSH[key] = time.monotonic()
+    # 只有「全部成功」才上锁：部分失败时允许调用方原样重试（不必记得传 force）
+    if res and all(res.values()):
+        ts = time.monotonic()
+        _LAST_PUSH[key] = (ts, dict(res))
+        for k, (old_ts, _r) in list(_LAST_PUSH.items()):
+            if ts - old_ts >= _PUSH_DEDUP_WINDOW:
+                _LAST_PUSH.pop(k, None)
     return res
 
 
