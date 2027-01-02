@@ -49,6 +49,11 @@ python3 charts/feishu_vchart.py --target 沪深300 --n 250 --chan-ma --points bi
 写成 `yAxis: {min,max}` 飞书**不认**（实测轴还是 0~max，线压成一条）。选项参考 VChart `ILinearAxisSpec::min/max`。
 想看得更细就把 `--n` 缩小（沪深300 近20日 ≈ 200 点区间），轴会跟着收紧。
 
+## 配色（2027-01-02 大佬定）
+
+`build_spec` 里写死 `color: {type:"ordinal", domain, range}`：**笔/线段折线=红 `#d62728`**，
+收盘=`#94a3b8` 灰蓝，MA40=`#eab308`，MA160=`#a855f7`。加新系列记得在 `pal` 里补颜色。
+
 ## 参数
 
 | 参数 | 说明 |
