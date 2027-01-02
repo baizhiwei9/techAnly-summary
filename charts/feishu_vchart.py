@@ -65,9 +65,19 @@ def extract_points(df, st, kinds=("bi", "seg")):
     """
     if not st:
         return []
-    lab = {"bi": "笔端点", "seg": "线段端点"}
+    lab = {"bi": "笔端点", "seg": "线段端点", "mode": "走势类型"}
     out, seen = [], set()
+    dts = _dates(df)
     for kind in kinds:
+        if kind == "mode":
+            for seg in st.get("mode") or []:
+                i0, i1, _k = int(seg[0]), int(seg[1]), seg[2]
+                for i in (i0, i1):
+                    if 0 <= i < len(df) and ("mode", i) not in seen:
+                        seen.add(("mode", i))
+                        out.append({"date": dts[i], "price": _fmt(df["close"].iloc[i]),
+                                    "kind": "走势类型", "dir": _k, "i": i})
+            continue
         for p in st.get(kind) or []:
             i = int(p["i"])
             if i < 0 or i >= len(df):
@@ -153,8 +163,9 @@ def build_spec(df, dd=None, st=None, *, title=None, n_show=250, subtitle=None,
     if axes:
         spec["axes"] = axes
     # 系列颜色（大佬 2027-01-02 定）：笔/线段折线=红，收盘=灰蓝，均线=黄/紫
-    pal = [("收盘", "#94a3b8"), ("MA40", "#eab308"), ("MA160", "#a855f7"),
-           ("笔端点", "#d62728"), ("线段端点", "#0d2b45")]
+    # 统一配色（2027-01-02 大佬定）：K线/价格=蓝，笔=黄，线段=红，走势类型=紫
+    pal = [("收盘", "#2563eb"), ("笔端点", "#eab308"), ("线段端点", "#d62728"),
+           ("走势类型", "#a855f7"), ("MA40", "#f97316"), ("MA160", "#14b8a6")]
     have = [v["s"] for v in values]
     dom = [k for k, _ in pal if k in have] + [k for k in dict.fromkeys(have)
                                              if k not in dict(pal)]
@@ -162,6 +173,20 @@ def build_spec(df, dd=None, st=None, *, title=None, n_show=250, subtitle=None,
     if dom:
         spec["color"] = {"type": "ordinal", "domain": dom, "range": rng}
     return spec
+
+
+def build_fractal(df, name="", n=250):
+    """分型版结构（合并K线→顶底分型→笔）：返回 st={'bi':[{i,px,dir}],'seg':[],'mode':[]}。
+    算法走 chanlun.fractal.chan_smc_index（charts.chan_fractal.chan_geometry），不重写。"""
+    from charts.chan_fractal import chan_geometry
+    geo = chan_geometry(df)
+    bi = []
+    for pt in geo.get("bi") or []:
+        i = int(pt.get("orig", -1))
+        if 0 <= i < len(df):
+            bi.append({"i": i, "px": float(pt["price"]),
+                       "dir": "dn" if int(pt.get("type", 0)) == 1 else "up"})
+    return {"bi": bi, "seg": [], "mode": []}
 
 
 def send_feishu_chart(spec, chat=None, text=None):
@@ -199,7 +224,16 @@ def _run(args):
             name = os.path.splitext(os.path.basename(args.csv))[0]
     tg = None
     dd = st = None
-    if args.chan_ma:
+    if args.chan_ma and (args.mode == "fractal"):
+        if df is None:
+            import misc.engine.tech_summary as T
+            tg = T.resolve(args.target)
+            df = T.load_day(tg) if args.level == "day" else T.load_h1(tg, n=max(args.n, 260))
+            if not name:
+                name = (tg.get("disp") or tg.get("name")) if isinstance(tg, dict) else str(tg)
+        dd = None
+        st = build_fractal(df, name or "", args.n)
+    elif args.chan_ma:
         import charts.chan_ma as CM
         if df is not None:
             tg, df, dd, st = CM.build(name or "序列", "day", args.n, df=df)
@@ -256,7 +290,9 @@ def main():
     ap.add_argument("--title", default=None)
     ap.add_argument("--level", default="day", choices=["day", "h1"])
     ap.add_argument("--n", type=int, default=250, help="图上显示最近多少根")
-    ap.add_argument("--chan-ma", action="store_true", help="叠加缠论均线版（MA40/MA160 + 笔 + 线段）")
+    ap.add_argument("--chan-ma", action="store_true", help="叠加缠论结构（配合 --mode 选均线版/分型版）")
+    ap.add_argument("--mode", default="ma", choices=["ma", "fractal"],
+                    help="缠论口径：ma=均线版(笔/线段/走势类型) / fractal=分型版(笔)")
     ap.add_argument("--push", action="store_true", help="推到飞书")
     ap.add_argument("--chat", default=None, help="飞书 chat_id，默认读 push_image.FEISHU_CHAT")
     ap.add_argument("--text", default=None, help="图表上方附带的文字")
