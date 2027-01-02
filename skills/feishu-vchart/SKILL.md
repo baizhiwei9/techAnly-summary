@@ -49,10 +49,31 @@ python3 charts/feishu_vchart.py --target 沪深300 --n 250 --chan-ma --points bi
 写成 `yAxis: {min,max}` 飞书**不认**（实测轴还是 0~max，线压成一条）。选项参考 VChart `ILinearAxisSpec::min/max`。
 想看得更细就把 `--n` 缩小（沪深300 近20日 ≈ 200 点区间），轴会跟着收紧。
 
-## 配色（2027-01-02 大佬定）
+## 统一配色（2027-01-02 大佬定，勿改）
 
-`build_spec` 里写死 `color: {type:"ordinal", domain, range}`：**笔/线段折线=红 `#d62728`**，
-收盘=`#94a3b8` 灰蓝，MA40=`#eab308`，MA160=`#a855f7`。加新系列记得在 `pal` 里补颜色。
+`build_spec` 写死 `color: {type:"ordinal", domain, range}`：
+
+| 元素 | 系列名 | 颜色 |
+|---|---|---|
+| K线/价格 | 收盘 | 蓝 `#2563eb` |
+| 笔 | 笔端点 | 黄 `#eab308` |
+| 线段 | 线段端点 | 红 `#d62728` |
+| 走势类型 | 走势类型 | 紫 `#a855f7` |
+| MA40 / MA160（可选） | MA40/MA160 | 橙 `#f97316` / 青 `#14b8a6` |
+
+## 两套口径（均线版 / 分型版）
+
+- `--mode ma`（默认）：均线版 —— 笔=MA5/10 双穿 MA20；线段=MA20/40 双穿 MA80；走势类型=mode 分段端点
+- `--mode fractal`：分型版 —— 合并K线→顶底分型→笔（`charts.chan_fractal.chan_geometry`），只有笔；线段/走势类型分型版没有
+- `--points bi,seg,mode` 选要画哪些层
+- ⚠️ 飞书卡片里的 chart **不能在客户端切换数据**（没有切换控件的玩法）→ 两套口径**分成两张卡**发
+
+```bash
+# 均线版（笔+线段+走势类型）
+python3 charts/feishu_vchart.py --target 沪深300 --n 120 --chan-ma --mode ma --points bi,seg,mode --push
+# 分型版（笔）
+python3 charts/feishu_vchart.py --target 沪深300 --n 120 --chan-ma --mode fractal --points bi --push
+```
 
 ## 参数
 
