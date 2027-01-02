@@ -31,6 +31,19 @@ CHARTS = [
         entry=None,
     ),
     dict(
+        name="mfdfa-compare",
+        keywords=["MFDFA对比", "MF-DFA五大宽基", "MFDFA五指数", "多分形谱宽对比",
+                  "MFDFA交互卡片", "五大宽基多分形"],
+        desc="五大宽基 MF-DFA Δα 对比：上栏 Δα（左轴，各自全样本 P90 同色虚线）、"
+             "下栏 历史分位 %（80/90 参考线）；另出飞书可交互卡片（纵轴=历史分位 0~100）。"
+             "Δα 口径复用 charts/rmt_rc.da_series_via_lib，不重算",
+        module="charts/mfdfa_compare.py",
+        default_out=".cache/mfdfa_compare_%Y%m%d.png",
+        out_kind="file",
+        kind="script",
+        entry=None,
+    ),
+    dict(
         name="phase-mfdfa",
         keywords=["相变MFDFA", "相变多分形", "MF-DFA相变", "相变图加MFDFA", "相变图加多分形",
                   "多分形谱宽相变", "6栏相变", "六栏相变", "相变监控MFDFA"],
