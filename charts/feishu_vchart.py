@@ -144,7 +144,7 @@ def build_spec(df, dd=None, st=None, *, title=None, n_show=250, subtitle=None,
         "subTitle": {"text": sub},
         "legends": {"visible": True},
         "point": {"visible": bool(points) and not show_close, "size": 8},
-        "line": {"style": {"lineWidth": 2}} if show_line else {"style": {"lineWidth": 0}},
+        "line": {"style": {"curveType": "linear", "lineWidth": 2}} if show_line else {"style": {"lineWidth": 0}},
     }
     if yaxis:
         spec["yAxis"] = yaxis
